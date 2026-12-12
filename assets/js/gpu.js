@@ -20,17 +20,16 @@
   "use strict";
 
   const CURVE = 0.022; // same strength as the SVG curve, so the cursor maths match
-  const GLOW_DIV = 2;  // the bloom source is a half-size copy
 
   let canvas = null, root = null, skip = new Set();
-  let backend = null;                 // { kind, upload(page, glow), draw(u), resize(w, h) }
-  let page = null, pg = null, glow = null, gg = null, hi = null, hg = null;
+  let backend = null;                 // { kind, upload(page, box), draw(u), resize(w, h) }
+  let page = null, pg = null;
   let W = 0, H = 0, dpr = 1;
   let active = false, dirty = true, lastRaster = 0, raf = 0;
   let fx = {};
   const glitch = { amt: 0, seed: 0, until: 0, rect: [0, 0, 0, 0] };
   const flare = { x: 0, y: 0 };
-  const stats = { rasterMs: 0, rasters: 0, frames: 0, fps: 30 };
+  const stats = { rasterMs: 0, rasters: 0, fast: 0, frames: 0, fps: 30 };
   const t0 = performance.now();
 
   /* ------------------------------------------------------------------
@@ -270,6 +269,11 @@
           pg.globalAlpha = alpha;
           pg.imageSmoothingEnabled = cs.imageRendering !== "pixelated" && cs.imageRendering !== "crisp-edges";
           const cp = cs.clipPath && cs.clipPath !== "none" ? insetClip(cs.clipPath, r) : null;
+          if (tag === "CANVAS") {
+            // a region redraw only refreshes the underlay when it covers the whole canvas
+            const whole = !region || (r.left >= region[0] && r.top >= region[1] && r.right <= region[2] && r.bottom <= region[3]);
+            if (whole && !cp) keepUnderlay(el, r, clip, alpha); else live.delete(el);
+          }
           withClip(cp ? intersect(clip, cp) : clip, () => { try { pg.drawImage(el, r.left, r.top, r.width, r.height); } catch (e) {} });
           pg.imageSmoothingEnabled = true;
         }
@@ -290,6 +294,34 @@
     if (visible && (cs.overflowY === "auto" || cs.overflowY === "scroll")) withClip(clip, () => scrollbar(el, r, cs, clip, alpha));
   }
 
+  // live canvases (the scope, the portrait reveal) redraw many times a second:
+  // keep what is under each one, so a redraw is two drawImage calls instead of
+  // walking the page again
+  const live = new Map();
+  function keepUnderlay(el, r, clip, alpha) {
+    let e = live.get(el);
+    if (!e) { e = { ul: document.createElement("canvas") }; e.g = e.ul.getContext("2d"); live.set(el, e); }
+    const x = Math.floor(r.left * dpr), y = Math.floor(r.top * dpr);
+    const w = Math.ceil(r.right * dpr) - x, h = Math.ceil(r.bottom * dpr) - y;
+    if (w <= 0 || h <= 0) { live.delete(el); return; }
+    if (e.ul.width !== w || e.ul.height !== h) { e.ul.width = w; e.ul.height = h; }
+    e.g.drawImage(page, x, y, w, h, 0, 0, w, h);
+    Object.assign(e, { x, y, w, h, l: r.left, t: r.top, rw: r.width, rh: r.height, clip, alpha });
+  }
+  // true when the canvas could be repainted from its saved underlay
+  function fastCanvas(el) {
+    const e = live.get(el);
+    if (!e || !el.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    if (Math.abs(r.left - e.l) > 0.01 || Math.abs(r.top - e.t) > 0.01 || Math.abs(r.width - e.rw) > 0.01 || Math.abs(r.height - e.rh) > 0.01) return false;
+    pg.setTransform(1, 0, 0, 1, 0, 0); pg.globalAlpha = 1;
+    pg.drawImage(e.ul, e.x, e.y);
+    pg.setTransform(dpr, 0, 0, dpr, 0, 0); pg.globalAlpha = e.alpha;
+    withClip(e.clip, () => { try { pg.drawImage(el, e.l, e.t, e.rw, e.rh); } catch (err) {} });
+    pg.globalAlpha = 1;
+    return true;
+  }
+
   // PowerGlitch slices use clip-path: inset(top right bottom left)
   function insetClip(v, r) {
     const m = /inset\(([^)]*)\)/.exec(v);
@@ -301,8 +333,6 @@
 
   // bright parts only (x2.2 - 1.1, the same threshold as the SVG bloom), then
   // a 1px blur at quarter size = the SVG bloom's 4px blur
-  let glowFilter = "contrast(220%)";
-  if (document.getElementById("glowThreshold")) glowFilter = "url(#glowThreshold)";
   // region: only redraw what overlaps this box (a canvas like the scope that changed)
   let region = null;
   function rasterNow(box) {
@@ -310,6 +340,7 @@
     pg.setTransform(dpr, 0, 0, dpr, 0, 0);
     pg.globalAlpha = 1;
     region = box || null;
+    if (!region) live.forEach((e, el) => { if (!el.isConnected) live.delete(el); });
     if (region) { pg.save(); pg.beginPath(); pg.rect(region[0], region[1], region[2] - region[0], region[3] - region[1]); pg.clip(); }
     // the CRT's own background (a radial gradient that 2D canvas draws itself)
     const g = pg.createRadialGradient(W * 0.5, H * 0.45, 0, W * 0.5, H * 0.45, Math.hypot(W, H) * 0.5);
@@ -319,21 +350,13 @@
     if (region) pg.restore();
     region = null;
     pg.globalAlpha = 1;
-    // bloom source: threshold at full size (like the SVG bloom), then shrink and blur
-    if (hi.width !== page.width || hi.height !== page.height) { hi.width = page.width; hi.height = page.height; }
-    hg.filter = glowFilter;
-    hg.drawImage(page, 0, 0);
-    // top half: blurred both ways (bloom); bottom half: unblurred (the
-    // horizontal bloom blurs it sideways in the shader, like the SVG's 60x1)
-    const gh = glow.height / 2;
-    gg.setTransform(1, 0, 0, 1, 0, 0);
-    gg.imageSmoothingQuality = "high";
-    gg.filter = "none";
-    gg.clearRect(0, 0, glow.width, glow.height);
-    gg.save(); gg.beginPath(); gg.rect(0, gh, glow.width, gh); gg.clip();
-    gg.drawImage(hi, 0, gh, glow.width / 8, gh); // squeezed 8x sideways: smooth when stretched back
-    gg.restore();
-    try { backend.upload(page, glow); }
+    finishRaster(box, t);
+  }
+  function finishRaster(box, t) {
+    // the bloom is worked out on the GPU from the page texture; upload only what changed
+    const bx = box ? [Math.max(0, Math.floor(box[0] * dpr)), Math.max(0, Math.floor(box[1] * dpr))] : null;
+    if (bx) { bx.push(Math.min(page.width, Math.ceil(box[2] * dpr)) - bx[0], Math.min(page.height, Math.ceil(box[3] * dpr)) - bx[1]); }
+    try { if (!bx || (bx[2] > 0 && bx[3] > 0)) backend.upload(page, bx); }
     catch (e) { console.warn("LoupyGPU: WebGPU upload failed, switching to WebGL2", e); fallbackToGL(); }
     stats.rasterMs = stats.rasterMs * 0.9 + (performance.now() - t) * 0.1;
     stats.rasters++;
@@ -342,7 +365,7 @@
   /* ------------------------------------------------------------------
      2. Shaders (same maths in GLSL and WGSL)
      ------------------------------------------------------------------ */
-  // uniform layout (40 floats):
+  // uniform layout (44 floats; 37-41 = bloom strength, chroma bleed, halation, grille, classic):
   //  0 res.xy (css px)  2 dpr  3 time
   //  4 frame.xywh
   //  8 curve  9 bloom 10 hbloom 11 chroma
@@ -367,7 +390,7 @@ float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453
 // nearest texel, like the SVG displacement: keeps the text as crisp as the CSS version
 vec3 pageAt(vec2 p) { vec2 px = vec2(u[0], u[1]) * u[2]; return texture(uPage, (floor(p * u[2]) + 0.5) / px).rgb; }
 vec3 bloomAt(vec2 p) { return texture(uBloom, p / vec2(u[0], u[1])).rgb; }
-vec3 hglowAt(vec2 p) { return texture(uGlow, p / vec2(u[0], u[1]) * vec2(0.125, 0.5) + vec2(0.0, 0.5)).rgb; }
+vec3 hglowAt(vec2 p) { return texture(uGlow, p / vec2(u[0], u[1])).rgb; } // pre-blurred 60px wide on the GPU
 vec3 screenB(vec3 a, vec3 b) { return 1.0 - (1.0 - a) * (1.0 - clamp(b, 0.0, 1.0)); }
 void main() {
   vec2 res = vec2(u[0], u[1]);
@@ -419,14 +442,14 @@ void main() {
     // AnalogBloom composite (VCR + LED): glow through an RGB subpixel grille,
     // warm halation and a horizontal chroma bleed
     vec3 glow = bloomAt(s);
+    if (u[41] > 0.5) col = screenB(col, glow * u[37]); else {
     vec3 grille = vec3(0.72); grille[int(mod(floor(p.x * u[2]), 3.0))] = 1.0;
     vec3 chroma = (vec3(pageAt(s - vec2(u[38], 0.0)).r, base.g, pageAt(s + vec2(u[38], 0.0)).b) - base) * 0.35;
     col = col + glow * mix(vec3(1.0), grille, u[40]) * u[37] + glow * vec3(1.0, 0.72, 0.48) * u[39] + chroma;
+    }
   }
   if (u[10] > 0.5) {
-    vec3 hb = vec3(0.0); float wsum = 0.0;
-    for (int i = -10; i <= 10; i++) { float w = exp(-float(i * i) / 50.0); hb += hglowAt(s + vec2(float(i) * 12.0, 0.0)) * w; wsum += w; }
-    col = screenB(col, hb / wsum * 0.85);
+    col = screenB(col, hglowAt(s) * 0.85);
   }
   col *= drop;
   if (u[12] > 0.5) {
@@ -476,6 +499,12 @@ out vec4 o;
 void main() {
   vec2 uv = gl_FragCoord.xy / uP.xy;
   vec2 tx = 1.0 / vec2(textureSize(uSrc, 0));
+  if (uMode == 0 && uP.w < 0.0) { o = vec4(clamp(texture(uSrc, uv).rgb * 2.2 - 1.1, 0.0, 1.0), 1.0); return; } // classic: same threshold as the SVG bloom
+  if (uMode == 4) { // shrink 8x sideways (exact 8-texel average with 4 linear taps)
+    vec3 r = vec3(0.0);
+    for (int i = 0; i < 4; i++) r += texture(uSrc, uv + vec2((float(i) * 2.0 - 3.0) * tx.x, 0.0)).rgb;
+    o = vec4(r * 0.25, 1.0); return;
+  }
   if (uMode == 0) {
     vec3 c = texture(uSrc, uv).rgb;
     float b = max(c.r, max(c.g, c.b)), k = max(uP.w, 0.0001);
@@ -484,7 +513,8 @@ void main() {
     o = vec4(c * contrib / max(b, 0.0001), 1.0);
     return;
   }
-  vec2 d = uMode == 1 ? vec2(tx.x, 0.0) : vec2(0.0, tx.y);
+  float sp = uP.w < 0.0 ? 1.6 : 1.0; // classic: as wide as the SVG bloom's 4px blur
+  vec2 d = uMode == 1 ? vec2(tx.x * sp, 0.0) : uMode == 3 ? vec2(tx.x * 2.65, 0.0) : vec2(0.0, tx.y * sp); // 3: the 60px-wide horizontal bloom
   vec3 r = texture(uSrc, uv).rgb * 0.227027;
   r += (texture(uSrc, uv + d * 1.384615).rgb + texture(uSrc, uv - d * 1.384615).rgb) * 0.316216;
   r += (texture(uSrc, uv + d * 3.230769).rgb + texture(uSrc, uv - d * 3.230769).rgb) * 0.070270;
@@ -504,6 +534,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 fn S(uv: vec2f) -> vec3f { return textureSample(src, samp, uv).rgb; }
 @fragment fn extract_fs(i: VO) -> @location(0) vec4f {
   let c = S(i.uv);
+  if (params.v.w < 0.0) { return vec4f(clamp(c * 2.2 - 1.1, vec3f(0.0), vec3f(1.0)), 1.0); } // classic: same threshold as the SVG bloom
   let b = max(c.r, max(c.g, c.b)); let k = max(params.v.w, 0.0001);
   let soft = clamp(b - params.v.z + k, 0.0, 2.0 * k);
   let contrib = max(b - params.v.z, 0.0) + soft * soft / (4.0 * k);
@@ -516,8 +547,17 @@ fn blur(uv: vec2f, d: vec2f) -> vec4f {
   r += (S(uv + d * 3.230769) + S(uv - d * 3.230769)) * 0.070270;
   return vec4f(r, 1.0);
 }
-@fragment fn blur_h_fs(i: VO) -> @location(0) vec4f { return blur(i.uv, vec2f(1.0 / f32(textureDimensions(src).x), 0.0)); }
-@fragment fn blur_v_fs(i: VO) -> @location(0) vec4f { return blur(i.uv, vec2f(0.0, 1.0 / f32(textureDimensions(src).y))); }`;
+fn spread() -> f32 { return select(1.0, 1.6, params.v.w < 0.0); } // classic: as wide as the SVG bloom's 4px blur
+@fragment fn blur_h_fs(i: VO) -> @location(0) vec4f { return blur(i.uv, vec2f(spread() / f32(textureDimensions(src).x), 0.0)); }
+@fragment fn blur_v_fs(i: VO) -> @location(0) vec4f { return blur(i.uv, vec2f(0.0, spread() / f32(textureDimensions(src).y))); }
+@fragment fn hblur_fs(i: VO) -> @location(0) vec4f { return blur(i.uv, vec2f(2.65 / f32(textureDimensions(src).x), 0.0)); }
+@fragment fn hdown_fs(i: VO) -> @location(0) vec4f {
+  _ = params.v;
+  let tx = 1.0 / f32(textureDimensions(src).x);
+  var r = vec3f(0.0);
+  for (var k = 0; k < 4; k++) { r += S(i.uv + vec2f((f32(k) * 2.0 - 3.0) * tx, 0.0)); }
+  return vec4f(r * 0.25, 1.0);
+}`;
 
   const GLSL_VS = `#version 300 es
 void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
@@ -539,7 +579,7 @@ fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43
 fn hash21(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
 fn pageAt(p: vec2f) -> vec3f { let px = vec2f(u(0u), u(1u)) * u(2u); return textureSampleLevel(tPage, samp, (floor(p * u(2u)) + 0.5) / px, 0.0).rgb; }
 fn bloomAt(p: vec2f) -> vec3f { return textureSampleLevel(tBloom, samp, p / vec2f(u(0u), u(1u)), 0.0).rgb; }
-fn hglowAt(p: vec2f) -> vec3f { return textureSampleLevel(tGlow, samp, p / vec2f(u(0u), u(1u)) * vec2f(0.125, 0.5) + vec2f(0.0, 0.5), 0.0).rgb; }
+fn hglowAt(p: vec2f) -> vec3f { return textureSampleLevel(tGlow, samp, p / vec2f(u(0u), u(1u)), 0.0).rgb; }
 fn screenB(a: vec3f, b: vec3f) -> vec3f { return 1.0 - (1.0 - a) * (1.0 - clamp(b, vec3f(0.0), vec3f(1.0))); }
 fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -594,16 +634,16 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
   }
   if (u(9u) > 0.5) {
     let glow = bloomAt(s);
+    if (u(41u) > 0.5) { col = screenB(col, glow * u(37u)); } else {
     let ch = u32(fmod(floor(p.x * u(2u)), 3.0));
     var grille = vec3f(0.72, 0.72, 1.0);
     if (ch == 0u) { grille = vec3f(1.0, 0.72, 0.72); } else if (ch == 1u) { grille = vec3f(0.72, 1.0, 0.72); }
     let chroma = (vec3f(pageAt(s - vec2f(u(38u), 0.0)).r, base.g, pageAt(s + vec2f(u(38u), 0.0)).b) - base) * 0.35;
     col = col + glow * mix(vec3f(1.0), grille, u(40u)) * u(37u) + glow * vec3f(1.0, 0.72, 0.48) * u(39u) + chroma;
+    }
   }
   if (u(10u) > 0.5) {
-    var hb = vec3f(0.0); var wsum = 0.0;
-    for (var i = -10; i <= 10; i++) { let w = exp(-f32(i * i) / 50.0); hb += hglowAt(s + vec2f(f32(i) * 12.0, 0.0)) * w; wsum += w; }
-    col = screenB(col, hb / wsum * 0.85);
+    col = screenB(col, hglowAt(s) * 0.85);
   }
   col *= drop;
   let a = textureSampleLevel(tSt1, sampRep, (p + vec2f(0.0, 8.0 - floor(fmod(t, 2.0) * 2.0))) / 128.0, 0.0);
@@ -664,29 +704,33 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
     // AnalogBloom passes
     const bmod = device.createShaderModule({ code: BLOOM_WGSL });
     const bpipe = {};
-    for (const e of ["extract_fs", "blur_h_fs", "blur_v_fs"]) bpipe[e] = device.createRenderPipeline({ layout: "auto", vertex: { module: bmod, entryPoint: "vs" }, fragment: { module: bmod, entryPoint: e, targets: [{ format: "rgba8unorm" }] }, primitive: { topology: "triangle-list" } });
+    for (const e of ["extract_fs", "blur_h_fs", "blur_v_fs", "hdown_fs", "hblur_fs"]) bpipe[e] = device.createRenderPipeline({ layout: "auto", vertex: { module: bmod, entryPoint: "vs" }, fragment: { module: bmod, entryPoint: e, targets: [{ format: "rgba8unorm" }] }, primitive: { topology: "triangle-list" } });
     const bbuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    let bA = null, bB = null;
+    let bA = null, bB = null, bC = null, bD = null;
     const samp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
     const sampRep = device.createSampler({ magFilter: "nearest", minFilter: "nearest", addressModeU: "repeat", addressModeV: "repeat" });
     const tex = (w, h) => device.createTexture({ size: [Math.max(1, w), Math.max(1, h)], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-    let tp = tex(1, 1), tg = tex(1, 1), tsk = tex(1, 1), ts1 = tex(1, 1), ts2 = tex(1, 1), bind = null;
-    bA = tex(1, 1); bB = tex(1, 1);
+    let tp = tex(1, 1), tsk = tex(1, 1), ts1 = tex(1, 1), ts2 = tex(1, 1), bind = null;
+    bA = tex(1, 1); bB = tex(1, 1); bC = tex(1, 1); bD = tex(1, 1);
+    let needBloom = true;
     const bloomPasses = () => {
-      device.queue.writeBuffer(bbuf, 0, new Float32Array([bA.width, bA.height, BLOOM.threshold, BLOOM.knee]));
+      device.queue.writeBuffer(bbuf, 0, new Float32Array([bA.width, bA.height, BLOOM.threshold, BLOOM.classic ? -1 : BLOOM.knee]));
       const enc = device.createCommandEncoder();
       const pass = (entry, src, dst) => {
         const bg = device.createBindGroup({ layout: bpipe[entry].getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: bbuf } }, { binding: 1, resource: samp }, { binding: 2, resource: src.createView() }] });
         const p = enc.beginRenderPass({ colorAttachments: [{ view: dst.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
         p.setPipeline(bpipe[entry]); p.setBindGroup(0, bg); p.draw(3); p.end();
       };
-      pass("extract_fs", tp, bA); pass("blur_h_fs", bA, bB); pass("blur_v_fs", bB, bA);
+      // bright parts -> A; A shrunk 8x sideways -> C, blurred wide -> D (horizontal bloom);
+      // A blurred across and down (bloom)
+      pass("extract_fs", tp, bA); pass("hdown_fs", bA, bC); pass("hblur_fs", bC, bD);
+      pass("blur_h_fs", bA, bB); pass("blur_v_fs", bB, bA);
       device.queue.submit([enc.finish()]);
     };
     const rebind = () => {
       bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
         { binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: samp },
-        { binding: 2, resource: tp.createView() }, { binding: 3, resource: tg.createView() }, { binding: 4, resource: tsk.createView() },
+        { binding: 2, resource: tp.createView() }, { binding: 3, resource: bD.createView() }, { binding: 4, resource: tsk.createView() },
         { binding: 5, resource: sampRep }, { binding: 6, resource: ts1.createView() }, { binding: 7, resource: ts2.createView() }, { binding: 8, resource: bA.createView() }] });
     };
     const copy = (src, t) => device.queue.copyExternalImageToTexture({ source: src }, { texture: t }, [src.width || src.naturalWidth, src.height || src.naturalHeight]);
@@ -695,12 +739,18 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
       kind: "WebGPU",
       adapter, device, // keep references so the GPU instance is never collected
       get lost() { return lost; },
-      resize(pw, ph, gw, gh) {
-        tp.destroy(); tg.destroy(); bA.destroy(); bB.destroy();
-        tp = tex(pw, ph); tg = tex(gw, gh); bA = tex(pw >> 1, ph >> 1); bB = tex(pw >> 1, ph >> 1);
+      resize(pw, ph) {
+        [tp, bA, bB, bC, bD].forEach((t) => t.destroy());
+        tp = tex(pw, ph); bA = tex(pw >> 1, ph >> 1); bB = tex(pw >> 1, ph >> 1);
+        bC = tex(Math.max(1, pw >> 4), ph >> 1); bD = tex(Math.max(1, pw >> 4), ph >> 1);
         rebind();
       },
-      upload(a, b) { copy(a, tp); copy(b, tg); bloomPasses(); },
+      // box (device px): copy only the part of the page that changed
+      upload(a, box) {
+        if (box) device.queue.copyExternalImageToTexture({ source: a, origin: [box[0], box[1]] }, { texture: tp, origin: [box[0], box[1]] }, [box[2], box[3]]);
+        else copy(a, tp);
+        needBloom = true;
+      },
       skull(c) {
         if (tsk.width !== c.width || tsk.height !== c.height) { tsk.destroy(); tsk = tex(c.width, c.height); rebind(); }
         copy(c, tsk);
@@ -708,6 +758,7 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
       statics(a, b) { ts1.destroy(); ts2.destroy(); ts1 = tex(a.naturalWidth, a.naturalHeight); ts2 = tex(b.naturalWidth, b.naturalHeight); copy(a, ts1); copy(b, ts2); rebind(); },
       draw(u) {
         if (!bind) rebind();
+        if (needBloom) { needBloom = false; bloomPasses(); }
         data.set(u);
         device.queue.writeBuffer(ubuf, 0, data);
         const enc = device.createCommandEncoder();
@@ -737,7 +788,7 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
       gl.uniform1i(gl.getUniformLocation(prog, name), unit);
       return t;
     };
-    const T = [mk(0, "uPage"), mk(1, "uGlow"), mk(2, "uSkull"), mk(3, "uSt1", true), mk(4, "uSt2", true), mk(5, "uBloom"), mk(6, "uBloom")];
+    const T = [mk(0, "uPage"), mk(1, "uGlow"), mk(2, "uSkull"), mk(3, "uSt1", true), mk(4, "uSt2", true), mk(5, "uBloom"), mk(6, "uBloom"), mk(7, "uBloom"), mk(8, "uGlow")];
     // AnalogBloom passes render into two half-size textures (T[5] ends up with the result)
     const bprog = gl.createProgram();
     gl.attachShader(bprog, sh(gl.VERTEX_SHADER, GLSL_VS));
@@ -745,23 +796,25 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
     gl.linkProgram(bprog);
     if (!gl.getProgramParameter(bprog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(bprog));
     const bl = { src: gl.getUniformLocation(bprog, "uSrc"), p: gl.getUniformLocation(bprog, "uP"), mode: gl.getUniformLocation(bprog, "uMode") };
-    const fbA = gl.createFramebuffer(), fbB = gl.createFramebuffer();
-    let bw = 1, bh = 1;
+    const fbA = gl.createFramebuffer(), fbB = gl.createFramebuffer(), fbC = gl.createFramebuffer(), fbD = gl.createFramebuffer();
+    let bw = 1, bh = 1, cw = 1;
     const sizeBloom = (w, h) => {
-      bw = Math.max(1, w >> 1); bh = Math.max(1, h >> 1);
-      [[5, fbA], [6, fbB]].forEach(([u, fb]) => {
+      bw = Math.max(1, w >> 1); bh = Math.max(1, h >> 1); cw = Math.max(1, w >> 4);
+      [[5, fbA, bw], [6, fbB, bw], [7, fbC, cw], [8, fbD, cw]].forEach(([u, fb, ww]) => {
         gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, T[u]);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, bw, bh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ww, bh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T[u], 0);
       });
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     };
+    let needBloom = true;
     const bloomPasses = () => {
       gl.useProgram(bprog);
-      gl.viewport(0, 0, bw, bh);
-      gl.uniform4f(bl.p, bw, bh, BLOOM.threshold, BLOOM.knee);
-      [[0, 0, fbA], [1, 5, fbB], [2, 6, fbA]].forEach(([mode, srcUnit, fb]) => {
+      // bright parts -> A; A shrunk 8x sideways -> C, blurred wide -> D; A blurred across and down
+      [[0, 0, fbA, bw], [4, 5, fbC, cw], [3, 7, fbD, cw], [1, 5, fbB, bw], [2, 6, fbA, bw]].forEach(([mode, srcUnit, fb, ww]) => {
+        gl.viewport(0, 0, ww, bh);
+        gl.uniform4f(bl.p, ww, bh, BLOOM.threshold, BLOOM.classic ? -1 : BLOOM.knee);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
         gl.uniform1i(bl.src, srcUnit); gl.uniform1i(bl.mode, mode);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -772,15 +825,24 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
     const put = (unit, src) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, T[unit]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); };
     gl.useProgram(prog);
     gl.uniform1i(gl.getUniformLocation(prog, "uBloom"), 5);
+    gl.uniform1i(gl.getUniformLocation(prog, "uGlow"), 8);
     const loc = gl.getUniformLocation(prog, "u");
     gl.bindVertexArray(gl.createVertexArray());
     return {
       kind: "WebGL2",
       resize(pw, ph) { gl.viewport(0, 0, cv.width, cv.height); sizeBloom(pw, ph); },
-      upload(a, b) { put(0, a); put(1, b); bloomPasses(); },
+      upload(a, box) {
+        if (box) {
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T[0]);
+          gl.pixelStorei(gl.UNPACK_ROW_LENGTH, a.width); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, box[0]); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, box[1]);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, box[0], box[1], box[2], box[3], gl.RGBA, gl.UNSIGNED_BYTE, a);
+          gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+        } else put(0, a);
+        needBloom = true;
+      },
       skull(c) { put(2, c); },
       statics(a, b) { put(3, a); put(4, b); },
-      draw(u) { gl.viewport(0, 0, cv.width, cv.height); gl.uniform1fv(loc, u); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+      draw(u) { if (needBloom) { needBloom = false; bloomPasses(); } gl.viewport(0, 0, cv.width, cv.height); gl.uniform1fv(loc, u); gl.drawArrays(gl.TRIANGLES, 0, 3); }
     };
   }
 
@@ -789,9 +851,16 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
      ------------------------------------------------------------------ */
   const U = new Float32Array(44);
   // AnalogBloom settings (the user's suggested defaults)
-  const BLOOM = { threshold: 0.65, knee: 0.25, strength: 0.8, chromaBleed: 1.5, halation: 0.2, grille: 0.08 };
+  // classic = the earlier look the user preferred (SVG threshold, 4px blur, screen x0.75);
+  // set classic: false for the AnalogBloom VCR/LED composite with its own defaults
+  const BLOOM = { classic: true, threshold: 0.65, knee: 0.25, strength: 0.8, chromaBleed: 1.5, halation: 0.2, grille: 0.08 };
   let frameEl = null, skullEl = null, lastDraw = 0;
   const FRAME_MS = 1000 / 30; // the GPU view is capped at 30 fps
+  let lastPresent = 0;
+  // big screens: cap the pixels the shader fills each frame (about 1440p);
+  // 1080p and 1440p screens at 100% keep full sharpness
+  const MAX_PIXELS = 2560 * 1440;
+  const viewDpr = () => Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_PIXELS / Math.max(1, innerWidth * innerHeight)));
   const cursor = { x: 0, y: 0, w: 0, h: 0, on: false, blink: false };
   const statics = [new Image(), new Image()];
 
@@ -812,14 +881,13 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
   }
 
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = viewDpr();
     W = innerWidth; H = innerHeight;
     const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
     canvas.width = pw; canvas.height = ph;
     page.width = pw; page.height = ph;
-    glow.width = Math.max(1, Math.round(W / GLOW_DIV)); glow.height = 2 * Math.max(1, Math.round(H / GLOW_DIV));
     fontCache.clear();
-    backend.resize(pw, ph, glow.width, glow.height);
+    backend.resize(pw, ph);
     dirty = true;
   }
 
@@ -827,22 +895,35 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
     raf = 0;
     if (!active) return;
     raf = requestAnimationFrame(frame);
-    if (now - lastDraw < FRAME_MS - 1) return;
-    const dt = Math.min((now - lastDraw) / 1000, 0.1);
-    if (lastDraw) stats.fps = stats.fps * 0.9 + (1000 / Math.max(1, now - lastDraw)) * 0.1;
-    lastDraw = now;
+    // keep a steady 30 fps cadence: a frame that comes a little late must not
+    // push every next frame back (on a 60 Hz screen that drops to 20 fps)
+    const since = now - lastDraw;
+    if (since < FRAME_MS - 4) return;
+    const dt = Math.min(since / 1000, 0.1);
+    if (lastDraw) stats.fps = stats.fps * 0.9 + (1000 / Math.max(1, now - lastPresent)) * 0.1;
+    lastPresent = now;
+    lastDraw = since < FRAME_MS * 2 ? lastDraw + FRAME_MS * Math.floor(since / FRAME_MS + 0.15) : now;
     stats.frames++;
     if (backend.lost) fallbackToGL();
     if (!active) return;
-    if (canvas.width !== Math.round(innerWidth * Math.min(window.devicePixelRatio || 1, 2)) || canvas.height !== Math.round(innerHeight * Math.min(window.devicePixelRatio || 1, 2))) resize();
+    if (canvas.width !== Math.round(innerWidth * viewDpr()) || canvas.height !== Math.round(innerHeight * viewDpr())) resize();
     // page changes are drawn at most ~30 times a second; a slow tick catches CSS blinks
     // blinking carets and placeholders: repaint just their boxes a few times a second
     if (now - lastBlink > 250) { lastBlink = now; root.querySelectorAll("input, .typing").forEach((n) => regions.add(n.closest(".cell") || n)); }
     if (dirty && now - lastRaster > 32) { dirty = false; regions.clear(); lastRaster = now; rasterNow(); }
     else if (regions.size && now - lastRegion > 32) {
       lastRegion = now;
+      // live canvases first, each on its own (cheap); everything else in one box
       let box = null;
-      regions.forEach((n) => { if (!n.isConnected) return; const r = n.getBoundingClientRect(); box = box ? [Math.min(box[0], r.left), Math.min(box[1], r.top), Math.max(box[2], r.right), Math.max(box[3], r.bottom)] : [r.left, r.top, r.right, r.bottom]; });
+      const nodes = [];
+      regions.forEach((n) => {
+        if (!n.isConnected) return;
+        const r = n.getBoundingClientRect();
+        const tc = performance.now();
+        if (n.tagName === "CANVAS" && live.has(n) && fastCanvas(n)) { stats.fast++; finishRaster([r.left, r.top, r.right, r.bottom], tc); return; }
+        nodes.push(n);
+        box = box ? [Math.min(box[0], r.left), Math.min(box[1], r.top), Math.max(box[2], r.right), Math.max(box[3], r.bottom)] : [r.left, r.top, r.right, r.bottom];
+      });
       regions.clear();
       if (box) rasterNow(box);
     }
@@ -861,7 +942,7 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
     // the loading skull: its little 2D canvas becomes a texture while it flashes
     const sa = skullEl && fx.skull ? parseFloat(skullEl.style.opacity) || 0 : 0;
     U[36] = 0;
-    U[37] = BLOOM.strength; U[38] = BLOOM.chromaBleed; U[39] = BLOOM.halation; U[40] = BLOOM.grille;
+    U[37] = BLOOM.classic ? BLOOM.strength : 0.8; U[38] = BLOOM.chromaBleed; U[39] = BLOOM.halation; U[40] = BLOOM.grille; U[41] = BLOOM.classic ? 1 : 0;
     if (sa > 0 && skullEl.width > 1) {
       const sr = skullEl.getBoundingClientRect();
       try { backend.skull(skullEl); U[32] = sr.left; U[33] = sr.top; U[34] = sr.width; U[35] = sr.height; U[36] = sa; } catch (e) {}
@@ -899,8 +980,6 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
       canvas = opts.canvas; root = opts.root; frameEl = opts.frame; skullEl = opts.skull || null;
       skip = new Set(opts.skip || []);
       page = document.createElement("canvas"); pg = page.getContext("2d", { alpha: false });
-      glow = document.createElement("canvas"); gg = glow.getContext("2d", { alpha: false });
-      hi = document.createElement("canvas"); hg = hi.getContext("2d", { alpha: false });
       const want = new URLSearchParams(location.search).get("gpu"); // ?gpu=webgl to force the fallback
       try { if (want !== "webgl") backend = await webgpu(canvas); } catch (e) { backend = null; }
       if (!backend) {

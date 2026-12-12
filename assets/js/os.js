@@ -1032,12 +1032,19 @@
      hit-tests the flat page. So the frame ignores the pointer, and clicks,
      hover and the wheel go to whatever is drawn under the pointer. */
   const gpuCurve = () => el.body.classList.contains("gpu") && fxOn("curve");
+  // hit-testing the curved screen forces a style pass, so reuse the last answer
+  // for the same point within one frame
+  let pickMemo = { x: NaN, y: NaN, at: 0, t: null };
   function pickAt(x, y) {
+    const now = performance.now();
+    if (x === pickMemo.x && y === pickMemo.y && now - pickMemo.at < 16 && (!pickMemo.t || pickMemo.t.isConnected)) return pickMemo.t;
     const [sx, sy] = sourcePoint(x, y);
     warp.frame.style.pointerEvents = "auto";
     const t = document.elementFromPoint(sx, sy);
     warp.frame.style.pointerEvents = "";
-    return t && warp.frame.contains(t) ? t : null;
+    const r = t && warp.frame.contains(t) ? t : null;
+    pickMemo = { x, y, at: now, t: r };
+    return r;
   }
   const HOV = "a, button, .entry, .setting, .lnk-open";
   let hovEl = null;
@@ -1048,7 +1055,13 @@
     hovEl = h;
     if (hovEl) hovEl.classList.add("hov");
   }
-  document.addEventListener("pointermove", (e) => { if (gpuCurve()) setHover(pickAt(e.clientX, e.clientY)); else if (hovEl) setHover(null); }, { passive: true });
+  // hover on the curved screen: at most once per frame, however fast the mouse reports
+  let hovXY = null, hovRAF = 0;
+  document.addEventListener("pointermove", (e) => {
+    hovXY = [e.clientX, e.clientY];
+    if (hovRAF) return;
+    hovRAF = requestAnimationFrame(() => { hovRAF = 0; if (gpuCurve()) setHover(pickAt(hovXY[0], hovXY[1])); else if (hovEl) setHover(null); });
+  }, { passive: true });
   document.addEventListener("click", (e) => {
     if (!gpuCurve() || !e.isTrusted || warp.frame.contains(e.target)) return;
     const t = pickAt(e.clientX, e.clientY);

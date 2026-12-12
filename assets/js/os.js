@@ -22,7 +22,7 @@
     music: saved.music !== undefined ? saved.music : true, // starts after the first click/key if the browser blocks autoplay
     noise: saved.noise !== undefined ? saved.noise : true,
     // individual effects (all under the VFX master switch)
-    fx: Object.assign({ skull: true, curve: true, glitch: true, bloom: true, hbloom: true, flare: true, static: true, scan: true, chroma: true, flicker: true, vignette: true }, saved.fx || {})
+    fx: Object.assign({ gpu: true, skull: true, curve: true, glitch: true, bloom: true, hbloom: true, flare: true, static: true, scan: true, chroma: true, flicker: true, vignette: true }, saved.fx || {})
   };
   delete settings.fx.tear; // screen tearing was removed (too heavy)
   function saveSettings() {
@@ -44,7 +44,7 @@
     noise: { en: "Noise", fr: "Bruit" },
     autoNote: { en: "off to keep it smooth", fr: "coupé pour rester fluide" },
     fxNames: {
-      skull: { en: "Skull", fr: "Crâne" }, curve: { en: "Curve", fr: "Courbure" }, glitch: { en: "Glitch", fr: "Glitch" },
+      gpu: { en: "GPU", fr: "GPU" }, skull: { en: "Skull", fr: "Crâne" }, curve: { en: "Curve", fr: "Courbure" }, glitch: { en: "Glitch", fr: "Glitch" },
       bloom: { en: "Bloom", fr: "Bloom" }, hbloom: { en: "H-Bloom", fr: "Bloom H" }, flare: { en: "Flare", fr: "Reflet" },
       static: { en: "Static", fr: "Statique" }, scan: { en: "Scanlines", fr: "Balayage" }, chroma: { en: "Chroma", fr: "Chroma" },
       flicker: { en: "Flicker", fr: "Scintill." }, vignette: { en: "Vignette", fr: "Vignette" }
@@ -464,6 +464,7 @@
         ["FX <name> ON|OFF", en ? "one effect (curve, bloom...)" : "un effet (curve, bloom...)"],
         ["WHOAMI", en ? "who is Loupyboy?" : "qui est Loupyboy ?"],
         ["HIRE", en ? "work with me" : "travailler avec moi"],
+        ["FPS", en ? "frame rate and renderer" : "images/s et moteur de rendu"],
         ["VER / DATE / REBOOT", ""]
       ].forEach(([c, d]) => print(c.padEnd(22, " ") + d));
     },
@@ -511,6 +512,10 @@
     whoami() { go(find("about/whoami")); return true; },
     hire() { go(find("contracts/help")); return true; },
     contact() { go(find("contact")); return true; },
+    fps() {
+      const r = el.body.classList.contains("gpu") ? "GPU (" + LoupyGPU.kind + ")" : settings.vfx ? "CSS/SVG" : "plain";
+      print((settings.lang === "en" ? "Renderer: " : "Rendu : ") + r + "   " + Math.round(lastFps) + " fps" + (el.body.classList.contains("gpu") ? "   page redraw " + LoupyGPU.stats.rasterMs.toFixed(1) + " ms" : ""));
+    },
     ver() { print("LoupyOS [Version 1.3]  (c) Loupyboy / RPST 2010-" + new Date().getFullYear()); },
     date() { print(new Date().toString()); },
     time() { return COMMANDS.date(); },
@@ -608,7 +613,9 @@
      ------------------------------------------------------------------ */
   const PG = window.PowerGlitch;
   function glitchOnce(target, strong) {
-    if (!PG || !fxOn("glitch") || !target) return;
+    if (!fxOn("glitch") || !target) return;
+    if (window.LoupyGPU && LoupyGPU.active) { LoupyGPU.glitch(target.getBoundingClientRect(), strong); return; }
+    if (!PG) return;
     const fx = PG.glitch(target, {
       playMode: "manual",
       createContainers: true,
@@ -633,7 +640,9 @@
     logoFx.containers.forEach((c) => c.querySelectorAll("[data-islayer]").forEach((n) => n.removeAttribute("id")));
   }
   function drawLogo(glitch) {
-    if (glitch && logoFx && fxOn("glitch")) logoFx.startGlitch();
+    if (!glitch || !fxOn("glitch")) return;
+    if (window.LoupyGPU && LoupyGPU.active) { LoupyGPU.glitch(logoImg.getBoundingClientRect(), false); return; }
+    if (logoFx) logoFx.startGlitch();
   }
 
   // --- CRT filter chain (SVG, Chromium/Firefox desktop): bloom, horizontal bloom, then curve ---
@@ -663,11 +672,12 @@
 
   // where a point of the page appears once the curve filter is applied
   // (inverse of the displacement map, solved in a few iterations)
+  const curved = () => (el.body.classList.contains("warp") || el.body.classList.contains("gpu")) && fxOn("curve");
   function curvePoint(sx, sy) {
-    if (!(el.body.classList.contains("warp") && fxOn("curve"))) return [sx, sy];
+    if (!curved()) return [sx, sy];
     const r = warp.frame.getBoundingClientRect(), W = r.width, H = r.height;
     let px = sx, py = sy;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 10; i++) {
       const nx = ((px - r.left) / W) * 2 - 1, ny = ((py - r.top) / H) * 2 - 1, r2 = nx * nx + ny * ny;
       px = sx - nx * CURVE * r2 * (W / 2);
       py = sy - ny * CURVE * r2 * (H / 2);
@@ -678,7 +688,7 @@
   // the page point a screen point is showing once the curve is applied
   // (what the displacement map samples there)
   function sourcePoint(sx, sy) {
-    if (!(el.body.classList.contains("warp") && fxOn("curve"))) return [sx, sy];
+    if (!curved()) return [sx, sy];
     const r = warp.frame.getBoundingClientRect(), W = r.width, H = r.height;
     const nx = ((sx - r.left) / W) * 2 - 1, ny = ((sy - r.top) / H) * 2 - 1, r2 = nx * nx + ny * ny;
     return [sx + nx * CURVE * r2 * (W / 2), sy + ny * CURVE * r2 * (H / 2)];
@@ -688,6 +698,11 @@
     const b = el.body.classList;
     b.toggle("vfx", settings.vfx);
     Object.keys(settings.fx).forEach((k) => b.toggle("fx-" + k, fxOn(k)));
+    // GPU renderer: every effect in one shader pass on a canvas over the page
+    const gpuOn = !!(window.LoupyGPU && LoupyGPU.ok && settings.vfx && settings.fx.gpu && innerWidth > 820);
+    b.toggle("gpu", gpuOn);
+    if (window.LoupyGPU) LoupyGPU.configure(gpuOn, { curve: fxOn("curve"), bloom: fxOn("bloom"), hbloom: fxOn("hbloom"), chroma: fxOn("chroma"), static: fxOn("static"), scan: fxOn("scan"), flare: fxOn("flare"), flicker: fxOn("flicker"), vignette: fxOn("vignette") });
+    if (gpuOn) { b.remove("warp"); warp.frame.style.filter = "none"; return; }
     const W = warp.frame.offsetWidth, H = warp.frame.offsetHeight;
     const useSvg = settings.vfx && svgOK() && W && H && (fxOn("curve") || fxOn("bloom") || fxOn("hbloom"));
     b.toggle("warp", !!useSvg);
@@ -797,12 +812,13 @@
       }
     };
     g.fillStyle = "#08070b"; g.fillRect(0, 0, cv.width, cv.height);
-    if (!animate) { for (let r = 0; r < rows; r++) paintRow(r); return; }
+    if (!animate) { for (let r = 0; r < rows; r++) paintRow(r); if (window.LoupyGPU) LoupyGPU.dirty(); return; }
     let r = 0;
     const tok = state.typeToken;
     (function step() {
       if (tok !== state.typeToken || !cv.isConnected) return;
       for (let k = 0; k < 2 && r < rows; k++, r++) paintRow(r);
+      if (window.LoupyGPU) LoupyGPU.dirtyCanvas(cv);
       if (r < rows) requestAnimationFrame(step);
     })();
   }
@@ -848,6 +864,7 @@
       }
       g.stroke();
       g.shadowBlur = 0;
+      if (window.LoupyGPU) LoupyGPU.dirtyCanvas(cv);
       if (settings.vfx || live) scopeRAF = requestAnimationFrame(frame);
     })(performance.now());
   }
@@ -937,10 +954,13 @@
   const flare = $("#flare");
   // offsets are in % of the screen; the layer is moved with transform only
   const fl = { x: 8, y: -8, tx: 8, ty: -8, running: false };
+  // the shader's flare centre, in px (same place the CSS flare layer puts it)
+  function gpuFlare() { if (window.LoupyGPU) LoupyGPU.flare(innerWidth * (0.5 + fl.x / 100), innerHeight * (0.5 + fl.y / 100)); }
   function flareStep() {
     fl.x += (fl.tx - fl.x) * 0.06; fl.y += (fl.ty - fl.y) * 0.06;
     flare.style.setProperty("--fx", (fl.x / 2).toFixed(2) + "%");
     flare.style.setProperty("--fy", (fl.y / 2).toFixed(2) + "%");
+    gpuFlare();
     if (Math.abs(fl.tx - fl.x) + Math.abs(fl.ty - fl.y) > 0.05 && fxOn("flare")) requestAnimationFrame(flareStep);
     else fl.running = false;
   }
@@ -1009,6 +1029,45 @@
   }
   addEventListener("resize", () => { measureCell(); alignGrid(); });
 
+  /* With the GPU curve on, the page is drawn bent but the browser still
+     hit-tests the flat page. So the frame ignores the pointer, and clicks,
+     hover and the wheel go to whatever is drawn under the pointer. */
+  const gpuCurve = () => el.body.classList.contains("gpu") && fxOn("curve");
+  function pickAt(x, y) {
+    const [sx, sy] = sourcePoint(x, y);
+    warp.frame.style.pointerEvents = "auto";
+    const t = document.elementFromPoint(sx, sy);
+    warp.frame.style.pointerEvents = "";
+    return t && warp.frame.contains(t) ? t : null;
+  }
+  const HOV = "a, button, .entry, .setting, .lnk-open";
+  let hovEl = null;
+  function setHover(t) {
+    const h = t && t.closest(HOV);
+    if (h === hovEl) return;
+    if (hovEl) hovEl.classList.remove("hov");
+    hovEl = h;
+    if (hovEl) hovEl.classList.add("hov");
+  }
+  document.addEventListener("pointermove", (e) => { if (gpuCurve()) setHover(pickAt(e.clientX, e.clientY)); else if (hovEl) setHover(null); }, { passive: true });
+  document.addEventListener("click", (e) => {
+    if (!gpuCurve() || !e.isTrusted || warp.frame.contains(e.target)) return;
+    const t = pickAt(e.clientX, e.clientY);
+    if (!t) return;
+    e.preventDefault(); e.stopPropagation();
+    if (t.matches("input, textarea")) { t.focus(); return; }
+    (t.closest("a, button, label, .entry, .setting, .lnk-open") || t).click();
+  }, true);
+  document.addEventListener("wheel", (e) => {
+    if (!gpuCurve()) return;
+    let t = pickAt(e.clientX, e.clientY);
+    while (t && t !== warp.frame) {
+      const oy = getComputedStyle(t).overflowY;
+      if ((oy === "auto" || oy === "scroll") && t.scrollHeight > t.clientHeight) { t.scrollBy({ top: e.deltaY, left: e.deltaX }); e.preventDefault(); return; }
+      t = t.parentElement;
+    }
+  }, { passive: false });
+
   if (matchMedia("(pointer: fine)").matches) {
     el.body.classList.add("gridcursor");
     let lastX = -1, lastY = -1;
@@ -1023,7 +1082,7 @@
       lastX = x; lastY = y;
       const [wx, wy] = curvePoint(x, y);
       cursorEl.style.transform = `translate(${wx.toFixed(1)}px, ${wy.toFixed(1)}px)`;
-      const t = e.target;
+      const t = gpuCurve() ? pickAt(e.clientX, e.clientY) || e.target : e.target;
       cursorEl.classList.toggle("hover", !!(t.closest && t.closest("a, button, input, .entry")));
     }, { passive: true });
     document.documentElement.addEventListener("pointerleave", () => cursorEl.classList.add("away"));
@@ -1146,6 +1205,7 @@
      marked with * in Settings and can be switched back on)
      ------------------------------------------------------------------ */
   var autoOff = new Set();
+  var lastFps = 0;
   var autoGuard = { userOn: new Set() };
   (function () {
     const HEAVY = ["hbloom", "bloom", "curve"];
@@ -1155,6 +1215,7 @@
       frames++;
       if (t - start >= 2500) {
         const fps = (frames * 1000) / (t - start);
+        lastFps = fps;
         frames = 0; start = t;
         if (!document.hidden && !bootActive && settings.vfx && fps < 28) slow++; else slow = 0;
         if (slow >= 2) {
@@ -1190,6 +1251,11 @@
   loaderStartFor(1600);
   var loaderReady = true;
   buildFx();
+  if (window.LoupyGPU) {
+    LoupyGPU.init({ canvas: $("#gpuView"), root: el.crt, frame: warp.frame, skip: [".static", ".scanlines", ".glow", ".flare", "#skull", "#cursor", "#gpuView"].map((q) => $(q)).filter(Boolean) })
+      .then((ok) => { if (ok) { gpuFlare(); buildFx(); } })
+      .catch((e) => console.warn("GPU renderer unavailable:", e));
+  }
   scheduleGlitch();
   startBoot();
 })();

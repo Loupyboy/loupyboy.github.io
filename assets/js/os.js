@@ -22,7 +22,7 @@
     music: saved.music !== undefined ? saved.music : true, // starts after the first click/key if the browser blocks autoplay
     noise: saved.noise !== undefined ? saved.noise : true,
     // individual effects (all under the VFX master switch)
-    fx: Object.assign({ curve: true, tear: true, glitch: true, bloom: true, hbloom: true, flare: true, static: true, scan: true, chroma: true, flicker: true, vignette: true }, saved.fx || {})
+    fx: Object.assign({ skull: true, curve: true, tear: true, glitch: true, bloom: true, hbloom: true, flare: true, static: true, scan: true, chroma: true, flicker: true, vignette: true }, saved.fx || {})
   };
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify({ lang: settings.lang, vfx: settings.vfx, music: settings.music, noise: settings.noise, fx: settings.fx })); } catch (e) {}
@@ -42,7 +42,7 @@
     music: { en: "Music", fr: "Musique" },
     noise: { en: "Noise", fr: "Bruit" },
     fxNames: {
-      curve: { en: "Curve", fr: "Courbure" }, tear: { en: "Tearing", fr: "Déchirure" }, glitch: { en: "Glitch", fr: "Glitch" },
+      skull: { en: "Skull", fr: "Crâne" }, curve: { en: "Curve", fr: "Courbure" }, tear: { en: "Tearing", fr: "Déchirure" }, glitch: { en: "Glitch", fr: "Glitch" },
       bloom: { en: "Bloom", fr: "Bloom" }, hbloom: { en: "H-Bloom", fr: "Bloom H" }, flare: { en: "Flare", fr: "Reflet" },
       static: { en: "Static", fr: "Statique" }, scan: { en: "Scanlines", fr: "Balayage" }, chroma: { en: "Chroma", fr: "Chroma" },
       flicker: { en: "Flicker", fr: "Scintill." }, vignette: { en: "Vignette", fr: "Vignette" }
@@ -1038,6 +1038,7 @@
   }
   function loaderStartFor(ms) {
     clearInterval(loaderTimer);
+    if (window.LoupySkull && fxOn("skull")) LoupySkull.flash(ms + 250);
     loaderStart = performance.now();
     loaderEnd = loaderStart + ms;
     loaderEl.classList.remove("ok");
@@ -1127,6 +1128,7 @@
      ------------------------------------------------------------------ */
   renderChrome();
   window.addEventListener("hashchange", onHash);
+  if (window.LoupySkull) LoupySkull.attach($("#skull"));
   measureCell();
   renderLogo();
   initLogoGlitch();

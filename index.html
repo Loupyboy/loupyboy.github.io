@@ -42,7 +42,10 @@
         </form>
       </div>
       <div class="side">
-        <div class="cell side-top"></div>
+        <div class="cell side-top" aria-live="polite">
+          <pre class="loader" id="loader" aria-hidden="true"></pre>
+          <span class="loader-status" id="loaderStatus"></span>
+        </div>
         <div class="cell side-title" id="settingsTitle">&lt; SETTINGS &gt;</div>
         <aside class="cell settings" aria-labelledby="settingsTitle">
           <ul id="settings"></ul>
@@ -70,6 +73,8 @@
     <feDisplacementMap id="warpDisp" in="torn" in2="warp" scale="0" xChannelSelector="R" yChannelSelector="G" />
   </filter>
 </svg>
+
+<div class="cursor-block" id="cursor" aria-hidden="true"></div>
 
 <div class="boot" id="boot" aria-hidden="true"><pre id="bootText"></pre></div>
 

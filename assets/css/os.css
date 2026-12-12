@@ -346,6 +346,28 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
 .setting:hover, .setting:focus-visible { background: var(--sel-bg); color: var(--sel-fg); outline: none; text-shadow: none; }
 
 /* ---------------------------------------------------------------------
+   ASCII loader (top-right cell)
+   --------------------------------------------------------------------- */
+
+.side-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .3em;
+  overflow: hidden;
+}
+.loader {
+  margin: 0;
+  font: inherit;
+  font-size: clamp(11px, 1.7vh, 17px);
+  line-height: 1.05;
+  white-space: pre;
+}
+.loader-status { font-size: .9em; white-space: pre; }
+.loader.ok { color: var(--text); }
+
+/* ---------------------------------------------------------------------
    Footer + prompt
    --------------------------------------------------------------------- */
 
@@ -503,6 +525,31 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   33% { transform: translate(-8px, 2px) skewX(-2deg); }
   66% { transform: translate(6px, -1px) skewX(1.5deg); }
   100% { transform: none; }
+}
+
+/* ---------------------------------------------------------------------
+   Red block cursor that snaps to the character grid (mouse users only)
+   --------------------------------------------------------------------- */
+
+.cursor-block { display: none; }
+
+@media (pointer: fine) {
+  .gridcursor, .gridcursor * { cursor: none !important; }
+  .gridcursor .cursor-block {
+    display: block;
+    position: fixed;
+    left: 0; top: 0;
+    z-index: 20;
+    width: 1ch;
+    height: 1.45em;
+    pointer-events: none;
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(226, 72, 61, .7);
+    mix-blend-mode: screen;
+    will-change: transform;
+  }
+  .gridcursor .cursor-block.hover { animation: blink 0.6s steps(1) infinite; }
+  .gridcursor .cursor-block.away { opacity: 0; }
 }
 
 /* ---------------------------------------------------------------------

@@ -274,7 +274,7 @@
     const changed = n !== state.node || state.view !== "node";
     state.node = n;
     state.view = "node";
-    if (changed) { blip(); render(true); }
+    if (changed) { blip(); render(true); if (typeof loaderStartFor === "function" && loaderReady) loaderStartFor(450); }
   }
 
   /* ------------------------------------------------------------------
@@ -842,6 +842,85 @@
   }
 
   /* ------------------------------------------------------------------
+     Red block cursor, snapped to the character grid (mouse only)
+     ------------------------------------------------------------------ */
+  const cursorEl = $("#cursor");
+  const cell = { w: 8, h: 16 };
+  function measureCell() {
+    const probe = document.createElement("span");
+    probe.textContent = "MMMMMMMMMM";
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:inherit;line-height:1.45";
+    document.body.appendChild(probe);
+    const r = probe.getBoundingClientRect();
+    cell.w = r.width / 10; cell.h = r.height;
+    probe.remove();
+    cursorEl.style.width = cell.w + "px";
+    cursorEl.style.height = cell.h + "px";
+  }
+  if (matchMedia("(pointer: fine)").matches) {
+    el.body.classList.add("gridcursor");
+    measureCell();
+    (document.fonts ? document.fonts.ready : Promise.resolve()).then(measureCell);
+    addEventListener("resize", measureCell);
+    let lastX = -1, lastY = -1;
+    document.addEventListener("pointermove", (e) => {
+      const x = Math.floor(e.clientX / cell.w) * cell.w;
+      const y = Math.floor(e.clientY / cell.h) * cell.h;
+      cursorEl.classList.remove("away");
+      if (x === lastX && y === lastY) return;
+      lastX = x; lastY = y;
+      cursorEl.style.transform = `translate(${x}px, ${y}px)`;
+      const t = e.target;
+      cursorEl.classList.toggle("hover", !!(t.closest && t.closest("a, button, input, .entry")));
+    }, { passive: true });
+    document.documentElement.addEventListener("pointerleave", () => cursorEl.classList.add("away"));
+  }
+
+  /* ------------------------------------------------------------------
+     ASCII loader in the top-right cell: spins while something loads,
+     then shows a "ready" disk.
+     ------------------------------------------------------------------ */
+  const loaderEl = $("#loader"), loaderStatus = $("#loaderStatus");
+  // 8 needle positions on a little spinning disk: [row, col, char]
+  const NEEDLE = [[1, 4, "|"], [1, 5, "/"], [2, 5, "-"], [3, 5, "\\"], [3, 4, "|"], [3, 3, "/"], [2, 3, "-"], [1, 3, "\\"]];
+  const DISK = ["  .---.  ", " /     \\ ", "|   o   |", " \\     / ", "  '---'  "];
+  const DISK_OK = ["  .---.  ", " / \\ / \\ ", "|  OK!  |", " \\ / \\ / ", "  '---'  "];
+  let loaderTimer = 0, loaderFrame = 0, loaderEnd = 0, loaderStart = 0;
+  function diskFrame(i) {
+    const rows = DISK.map((r) => r.split(""));
+    const [r, c, ch] = NEEDLE[i % NEEDLE.length];
+    rows[r][c + 1] = ch;
+    return rows.map((r) => r.join("")).join("\n");
+  }
+  function bar(p) {
+    const n = 10, f = Math.round(p * n);
+    return "[" + "#".repeat(f) + ".".repeat(n - f) + "] " + String(Math.round(p * 100)).padStart(3, " ") + "%";
+  }
+  function loaderStartFor(ms) {
+    clearInterval(loaderTimer);
+    loaderStart = performance.now();
+    loaderEnd = loaderStart + ms;
+    loaderEl.classList.remove("ok");
+    const tick = () => {
+      const now = performance.now();
+      const p = Math.min(1, (now - loaderStart) / Math.max(1, loaderEnd - loaderStart));
+      loaderEl.textContent = diskFrame(loaderFrame++);
+      loaderStatus.textContent = bar(p);
+      if (p >= 1 && pageLoaded) loaderDone();
+    };
+    tick();
+    loaderTimer = setInterval(tick, 90);
+  }
+  function loaderDone() {
+    clearInterval(loaderTimer);
+    loaderEl.classList.add("ok");
+    loaderEl.textContent = DISK_OK.join("\n");
+    loaderStatus.textContent = settings.lang === "fr" ? "PRÊT." : "READY.";
+  }
+  let pageLoaded = document.readyState === "complete";
+  addEventListener("load", () => { pageLoaded = true; });
+
+  /* ------------------------------------------------------------------
      Boot sequence (once per session, VFX only, skippable)
      ------------------------------------------------------------------ */
   const bootEl = $("#boot"), bootText = $("#bootText");
@@ -895,6 +974,8 @@
   renderLogo();
   initLogoGlitch();
   onHash();
+  loaderStartFor(1600);
+  var loaderReady = true;
   buildWarp();
   if (settings.vfx) startNoise();
   scheduleGlitch();

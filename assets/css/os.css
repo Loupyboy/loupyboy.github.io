@@ -571,6 +571,11 @@ body:not(.fx-skull) .skull { display: none; }
 }
 .gpu .static, .gpu .scanlines, .gpu .glow, .gpu .flare, .gpu .crt::after { display: none !important; }
 .gpu .os { text-shadow: none !important; }
+/* the shader draws the cursor and the skull itself */
+.gpu .cursor-block { display: none !important; }
+.gpu .skull { visibility: hidden; }
+/* screen tearing only exists in the GPU view */
+body:not(.gpu) .setting[data-fx="tear"] { display: none; }
 /* with the curve on, os.js hit-tests where the pointer *looks* like it is
    (see pickAt), so the page itself ignores the raw pointer */
 .gpu.fx-curve .frame { pointer-events: none; }

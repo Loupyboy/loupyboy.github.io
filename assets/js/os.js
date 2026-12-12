@@ -675,6 +675,15 @@
     return [px, py];
   }
 
+  // the page point a screen point is showing once the curve is applied
+  // (what the displacement map samples there)
+  function sourcePoint(sx, sy) {
+    if (!(el.body.classList.contains("warp") && fxOn("curve"))) return [sx, sy];
+    const r = warp.frame.getBoundingClientRect(), W = r.width, H = r.height;
+    const nx = ((sx - r.left) / W) * 2 - 1, ny = ((sy - r.top) / H) * 2 - 1, r2 = nx * nx + ny * ny;
+    return [sx + nx * CURVE * r2 * (W / 2), sy + ny * CURVE * r2 * (H / 2)];
+  }
+
   function buildFx() {
     const b = el.body.classList;
     b.toggle("vfx", settings.vfx);
@@ -1026,12 +1035,14 @@
     el.body.classList.add("gridcursor");
     let lastX = -1, lastY = -1;
     document.addEventListener("pointermove", (e) => {
-      const x = grid.x + Math.floor((e.clientX - grid.x) / cell.w) * cell.w;
-      const y = grid.y + Math.floor((e.clientY - grid.y) / cell.h) * cell.h;
+      // the pointer is on the curved picture: find the character it is over
+      // in the flat page, snap to that cell, then draw it where the curve shows it
+      const [sx, sy] = sourcePoint(e.clientX, e.clientY);
+      const x = grid.x + Math.floor((sx - grid.x) / cell.w) * cell.w;
+      const y = grid.y + Math.floor((sy - grid.y) / cell.h) * cell.h;
       cursorEl.classList.remove("away");
       if (x === lastX && y === lastY) return;
       lastX = x; lastY = y;
-      // drawn outside the CRT frame (cheaper), so move it to where the curve shows that cell
       const [wx, wy] = curvePoint(x, y);
       cursorEl.style.transform = `translate(${wx.toFixed(1)}px, ${wy.toFixed(1)}px)`;
       const t = e.target;

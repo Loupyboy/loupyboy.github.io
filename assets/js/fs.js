@@ -147,8 +147,8 @@ window.LOUPY_FS = {
         {
           id: "graphic", name: { en: "GRAPHIC DESIGN", fr: "GRAPHISME" }, ext: "TXT",
           body: {
-            en: `<p>Artworks, logos, album covers, interfaces. Sometimes I just want to chill and doodle on a piece of paper; sometimes it's a full visual identity.</p><p class="tools">TOOLS: Clip Studio Paint EX, Paint.NET, a UGEE tablet</p><p>Gallery on <a href="https://www.deviantart.com/loupyboy" target="_blank" rel="noopener">DeviantArt</a> and <a href="https://www.pixiv.net/member.php?id=17161632" target="_blank" rel="noopener">Pixiv</a>.</p>`,
-            fr: `<p>Illustrations, logos, pochettes d'albums, interfaces. Parfois je veux juste me détendre et griffonner sur un bout de papier ; parfois c'est une identité visuelle complète.</p><p class="tools">OUTILS : Clip Studio Paint EX, Paint.NET, une tablette UGEE</p><p>Galerie sur <a href="https://www.deviantart.com/loupyboy" target="_blank" rel="noopener">DeviantArt</a> et <a href="https://www.pixiv.net/member.php?id=17161632" target="_blank" rel="noopener">Pixiv</a>.</p>`
+            en: `<p>Artworks, logos, album covers, interfaces. Sometimes I just want to chill and doodle on a piece of paper; sometimes it's a full visual identity.</p><p class="tools">TOOLS: Clip Studio Paint EX, Paint.NET, a UGEE tablet</p><p>Gallery on <a href="https://www.deviantart.com/loupyboy" target="_blank" rel="noopener">DeviantArt</a>, <a href="https://www.pixiv.net/member.php?id=17161632" target="_blank" rel="noopener">Pixiv</a> and my <a href="https://discord.gg/zCdXX9B" target="_blank" rel="noopener">Discord</a>.</p>`,
+            fr: `<p>Illustrations, logos, pochettes d'albums, interfaces. Parfois je veux juste me détendre et griffonner sur un bout de papier ; parfois c'est une identité visuelle complète.</p><p class="tools">OUTILS : Clip Studio Paint EX, Paint.NET, une tablette UGEE</p><p>Galerie sur <a href="https://www.deviantart.com/loupyboy" target="_blank" rel="noopener">DeviantArt</a>, <a href="https://www.pixiv.net/member.php?id=17161632" target="_blank" rel="noopener">Pixiv</a> et mon <a href="https://discord.gg/zCdXX9B" target="_blank" rel="noopener">Discord</a>.</p>`
           }
         },
         {
@@ -210,6 +210,8 @@ window.LOUPY_FS = {
           body: { en: "Artworks, logos and album covers.", fr: "Illustrations, logos et pochettes." } },
         { id: "sketchfab", name: "SKETCHFAB", ext: "LNK", href: "https://sketchfab.com/loupyboy",
           body: { en: "3D models.", fr: "Modèles 3D." } },
+        { id: "discord", name: "DISCORD", ext: "LNK", href: "https://discord.gg/zCdXX9B",
+          body: { en: "The community server: art, games, music and chat.", fr: "Le serveur communautaire : art, jeux, musique et discussions." } },
         { id: "youtube", name: "YOUTUBE", ext: "LNK", href: "https://www.youtube.com/user/loupyboysite",
           body: { en: "Videos.", fr: "Vidéos." } }
       ]
@@ -238,7 +240,7 @@ window.LOUPY_FS = {
 <li><b>Writing & translation</b>: game stories, dialogue, FR⇄EN localization</li>
 </ul>
 <p>Mixing them is where it gets fun: a game with its own soundtrack, a release with its cover and website, all in one coherent style.</p>
-<p>&gt; <a href="#/quotes">Ask for a quote</a></p>`,
+<p>&gt; <a href="#/contracts/estimate">Ask for a quote</a></p>`,
             fr: `<p>Besoin d'une seule personne pour plusieurs métiers ? Je peux vous aider pour :</p>
 <ul>
 <li><b>Jeux</b> : prototypes, gameplay, level design, développement Unity</li>
@@ -249,7 +251,28 @@ window.LOUPY_FS = {
 <li><b>Écriture & traduction</b> : scénarios de jeux, dialogues, localisation FR⇄EN</li>
 </ul>
 <p>C'est en les mélangeant que ça devient amusant : un jeu avec sa propre bande-son, une sortie avec sa pochette et son site, le tout dans un style cohérent.</p>
-<p>&gt; <a href="#/quotes">Demander un devis</a></p>`
+<p>&gt; <a href="#/contracts/estimate">Demander un devis</a></p>`
+          }
+        },
+        {
+          id: "estimate", name: { en: "REQUEST A QUOTE", fr: "DEMANDER UN DEVIS" }, ext: "TXT",
+          body: {
+            en: `<p>Every project is different, so every quote is too. To get one, send me a message with:</p>
+<ol>
+<li>What you'd like to make (game, music, visuals, website...)</li>
+<li>Your deadline, if you have one</li>
+<li>Your budget range, even a rough one</li>
+<li>A few references you like</li>
+</ol>
+<p>I'll get back to you with questions, a plan and a price. Reach me through <a href="#/contact">LINKS & CONTACT</a>.</p>`,
+            fr: `<p>Chaque projet est différent, donc chaque devis aussi. Pour en obtenir un, envoyez-moi un message avec :</p>
+<ol>
+<li>Ce que vous voulez créer (jeu, musique, visuels, site web...)</li>
+<li>Votre échéance, s'il y en a une</li>
+<li>Votre fourchette de budget, même approximative</li>
+<li>Quelques références que vous aimez</li>
+</ol>
+<p>Je reviens vers vous avec des questions, un plan et un prix. Contactez-moi via <a href="#/contact">LIENS & CONTACT</a>.</p>`
           }
         },
         {
@@ -307,25 +330,19 @@ window.LOUPY_FS = {
     /* ------------------------------------------------------------- */
     {
       id: "quotes",
-      name: { en: "QUOTES", fr: "DEVIS" },
+      name: { en: "QUOTES", fr: "TÉMOIGNAGES" },
       ext: "TXT",
-      body: {
-        en: `<p>Every project is different, so every quote is too. To get one, send me a message with:</p>
-<ol>
-<li>What you'd like to make (game, music, visuals, website...)</li>
-<li>Your deadline, if you have one</li>
-<li>Your budget range, even a rough one</li>
-<li>A few references you like</li>
-</ol>
-<p>I'll get back to you with questions, a plan and a price. Reach me through <a href="#/contact">LINKS & CONTACT</a>.</p>`,
-        fr: `<p>Chaque projet est différent, donc chaque devis aussi. Pour en obtenir un, envoyez-moi un message avec :</p>
-<ol>
-<li>Ce que vous voulez créer (jeu, musique, visuels, site web...)</li>
-<li>Votre échéance, s'il y en a une</li>
-<li>Votre fourchette de budget, même approximative</li>
-<li>Quelques références que vous aimez</li>
-</ol>
-<p>Je reviens vers vous avec des questions, un plan et un prix. Contactez-moi via <a href="#/contact">LIENS & CONTACT</a>.</p>`
+      intro: {
+        en: "What clients, collaborators and players say about working with me.",
+        fr: "Ce que disent les clients, collaborateurs et joueurs de mon travail."
+      },
+      /* Add feedback here, newest first. Each entry:
+         { text: { en: "...", fr: "..." }, author: "Name", role: { en: "Client, project", fr: "Client, projet" } }
+         text/role can also be a plain string if there's only one language. */
+      testimonials: [],
+      empty: {
+        en: "Feedback from clients & users is being collected. Check back soon.",
+        fr: "Les retours de clients & utilisateurs arrivent bientôt. Repassez plus tard."
       }
     }
   ]

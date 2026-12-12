@@ -32,6 +32,8 @@
       en: ["MAKING GAMES", "MUSIC", "GRAPHIC DESIGN", "TRANSLATION", "WEB DESIGN", "VIRTUAL REALITY CONTENT", "3D ASSETS", "STORIES"],
       fr: ["JEUX VIDÉO", "MUSIQUE", "GRAPHISME", "TRADUCTION", "WEB DESIGN", "RÉALITÉ VIRTUELLE", "ASSETS 3D", "HISTOIRES"]
     },
+    // where each tagline item leads (same order as above)
+    taglineRoutes: ["skills/games", "skills/music", "skills/graphic", "skills/translation", "skills/web", "skills/3d", "skills/3d", "skills/stories"],
     settings: { en: "< SETTINGS >", fr: "< RÉGLAGES >" },
     language: { en: "Language", fr: "Langue" },
     music: { en: "Music", fr: "Musique" },
@@ -129,9 +131,9 @@
   function renderChrome() {
     document.documentElement.lang = settings.lang;
     const words = t(UI.tagline);
-    const once = words.map((w) => `<span>${esc(w)}</span><span>-</span>`).join("");
-    el.marquee.innerHTML = once + once;
-    el.marquee.parentElement.setAttribute("aria-label", words.join(", "));
+    const copy = (hidden) => words.map((w, i) =>
+      `<a href="#/${UI.taglineRoutes[i]}"${hidden ? ' tabindex="-1" aria-hidden="true"' : ""}>${esc(w)}</a><span aria-hidden="true">-</span>`).join("");
+    el.marquee.innerHTML = copy(false) + copy(true);
     el.settingsTitle.textContent = t(UI.settings);
     el.hint.textContent = t(UI.hint);
     el.cookie.textContent = t(UI.cookies);
@@ -186,7 +188,8 @@
     } else {
       html += `<article class="doc">`;
       html += `<h2>${esc(t(n.name))}.${n.ext}</h2>`;
-      html += `<div class="body">${t(n.body) || ""}</div>`;
+      if (n.intro) html += `<div class="bracket">${esc(t(n.intro))}</div>`;
+      html += `<div class="body">${t(n.body) || ""}${n.testimonials ? testimonialsHTML(n) : ""}</div>`;
       if (n.ext === "LNK") {
         html += `<p><a class="lnk-open" href="${esc(n.href)}" target="_blank" rel="noopener">[ ${t(UI.open)} ]</a> <span class="tools">${esc(n.href.replace(/^https?:\/\//, ""))}</span></p>`;
       }
@@ -203,10 +206,18 @@
       c.classList.add("glitch");
       const target = c.querySelector(".doc .body") || c.querySelector(".bracket");
       if (target) typeReveal(target, state.typeToken);
+      glitchOnce(c.querySelector(".doc h2") || c.querySelector(".path"), true);
     }
 
     if ($("#portrait")) drawPortrait($("#portrait"), animate && settings.vfx);
     if ($("#scope")) startScope($("#scope"));
+  }
+
+  // feedback entries are plain text (escaped), so quotes can be pasted as-is
+  function testimonialsHTML(n) {
+    if (!n.testimonials.length) return `<p class="tools">${esc(t(n.empty) || "")}</p>`;
+    return n.testimonials.map((q) =>
+      `<figure class="quote"><blockquote>« ${esc(t(q.text))} »</blockquote><figcaption>— ${esc(q.author || "")}${q.role ? ", " + esc(t(q.role)) : ""}</figcaption></figure>`).join("");
   }
 
   function render(animate = true) {
@@ -375,7 +386,7 @@
   function setVfx(v) {
     settings.vfx = v; saveSettings(); renderChrome();
     if (v) startNoise(); else stopNoise();
-    drawLogo();
+    buildWarp();
   }
   function setMusic(v) { settings.music = v; renderSettings(); v ? audioOn() : audioOff(); }
 
@@ -490,72 +501,151 @@
   });
 
   /* ------------------------------------------------------------------
-     Logo: a bitmap font drawn as glowing striped blocks
+     Logo: the ASCII-art title from the Unity mockup.
+     Each digit is one character cell's brightness (0 = empty, 9 = white),
+     sampled straight from the mockup so the shading matches it.
      ------------------------------------------------------------------ */
-  const GLYPHS = {
-    L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
-    O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-    U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
-    P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
-    Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
-    B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"]
-  };
-  const LOGO_TEXT = "LOUPYBOY";
-  const logoCanvas = $("#logo");
-  const rand = (seed) => { const x = Math.sin(seed * 9301 + 49297) * 233280; return x - Math.floor(x); };
+  const LOGO_ART = [
+    "0355320000000357777775322467532257642357888888642246864224686424688888875300247888886422357532235753",
+    "2456320000023575422467532467532357643368643346864246864224686424686433468543477533357643357642235753",
+    "3465420000023585422467543577432358643468643356864246865335686424686433468643477532357753357643246854",
+    "3575420000024585422567543577432468643569999999653035699999974334699999986433578643357753235788888642",
+    "3575420000024685423577534687433469643569653000000000356975300034697533569753478643357854000358753000",
+    "4686420000025785433587534687433479743579753000000000247975300034797533579753479743357864000357753000",
+    "4688888888533578999974302479999997433479742000000000247974200034799999997430347999999642000357853000"
+  ];
+  const logoImg = $("#logo");
+  let logoFx = null;
 
-  function drawLogo(glitch = false) {
-    const cv = logoCanvas;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
-    if (!W || !H) return;
-    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  function renderLogo() {
+    const CW = 16, CH = 32; // one character cell, rendered large then scaled by CSS
+    const cols = LOGO_ART[0].length, rows = LOGO_ART.length;
+    const pad = 14;
+    const cv = document.createElement("canvas");
+    cv.width = cols * CW + pad * 2; cv.height = rows * CH + pad * 2;
     const g = cv.getContext("2d");
-    g.clearRect(0, 0, W, H);
-    const cols = LOGO_TEXT.length * 6 - 1, rows = 7;
-    const p = Math.floor(Math.min(W / cols, H / rows));
-    const ox = 0, oy = Math.floor((H - p * rows) / 2);
-    const stripes = 3, sw = p / stripes, seam = Math.max(1, Math.round(dpr));
-    const shifts = glitch ? Array.from({ length: rows }, () => (Math.random() < 0.4 ? (Math.random() - 0.5) * p * 3 : 0)) : null;
-
-    const pass = (tint, dx) => {
-      [...LOGO_TEXT].forEach((ch, li) => {
-        const gl = GLYPHS[ch];
-        for (let r = 0; r < rows; r++) for (let c = 0; c < 5; c++) {
-          if (gl[r][c] !== "1") continue;
-          const x = ox + (li * 6 + c) * p + dx + (shifts ? shifts[r] : 0);
-          const y = oy + r * p;
-          for (let s = 0; s < stripes; s++) {
-            const v = 175 + Math.floor(rand(li * 97 + r * 13 + c * 7 + s) * 80);
-            g.fillStyle = tint ? tint : `rgb(${v},${v},${v + 4})`;
-            g.fillRect(Math.round(x + s * sw), y, Math.ceil(sw), p - seam);
-          }
-        }
-      });
-    };
-
-    if (settings.vfx) { g.shadowColor = "rgba(255,255,255,.55)"; g.shadowBlur = p * 0.6; }
-    if (glitch) {
-      g.globalCompositeOperation = "lighter";
-      pass("rgba(255,40,70,.55)", -p * 0.35);
-      pass("rgba(40,150,255,.55)", p * 0.35);
-      g.globalCompositeOperation = "source-over";
+    // dot-matrix texture: each cell is a character drawn with fine dots
+    const dots = document.createElement("canvas");
+    dots.width = 4; dots.height = 4;
+    const dg = dots.getContext("2d");
+    dg.fillStyle = "rgba(0,0,0,.42)";
+    dg.fillRect(3, 0, 1, 4); dg.fillRect(0, 3, 4, 1); dg.fillRect(1, 1, 1, 1);
+    g.save();
+    g.translate(pad, pad);
+    g.shadowColor = "rgba(255,255,255,.5)";
+    g.shadowBlur = 6;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const v = +LOGO_ART[r][c];
+      if (!v) continue;
+      const l = Math.round(40 + 215 * Math.pow(v / 9, 1.4)); // contrast curve: dim shading, bright strokes
+      g.fillStyle = `rgb(${l},${l},${Math.min(255, l + 6)})`;
+      g.fillRect(c * CW, r * CH, CW, CH - 2);
     }
-    pass(null, 0);
     g.shadowBlur = 0;
+    g.globalCompositeOperation = "source-atop";
+    g.fillStyle = g.createPattern(dots, "repeat");
+    g.fillRect(0, 0, cols * CW, rows * CH);
+    g.restore();
+    logoImg.src = cv.toDataURL("image/png");
   }
 
-  new ResizeObserver(() => drawLogo()).observe(logoCanvas);
+  /* ------------------------------------------------------------------
+     Glitches: PowerGlitch (github.com/7PH/powerglitch) slices the logo
+     and page titles; the SVG filter in index.html tears and curves the
+     whole screen.
+     ------------------------------------------------------------------ */
+  const PG = window.PowerGlitch;
+  function glitchOnce(target, strong) {
+    if (!PG || !settings.vfx || !target) return;
+    const fx = PG.glitch(target, {
+      playMode: "manual",
+      createContainers: true,
+      timing: { duration: strong ? 380 : 260, iterations: 1 },
+      glitchTimeSpan: { start: 0, end: 1 },
+      shake: { velocity: 12, amplitudeX: 0.03, amplitudeY: 0.05 },
+      slice: { count: strong ? 7 : 4, velocity: 18, minHeight: 0.03, maxHeight: 0.2, hueRotate: true, cssFilters: "" }
+    });
+    fx.startGlitch();
+    return fx;
+  }
+
+  function initLogoGlitch() {
+    if (!PG) return;
+    logoFx = PG.glitch(logoImg, {
+      playMode: "manual",
+      timing: { duration: 300, iterations: 1 },
+      glitchTimeSpan: { start: 0, end: 1 },
+      shake: { velocity: 15, amplitudeX: 0.02, amplitudeY: 0.06 },
+      slice: { count: 6, velocity: 20, minHeight: 0.04, maxHeight: 0.22, hueRotate: true, cssFilters: "" }
+    });
+    logoFx.containers.forEach((c) => c.querySelectorAll("[data-islayer]").forEach((n) => n.removeAttribute("id")));
+  }
+  function drawLogo(glitch) {
+    if (glitch && logoFx && settings.vfx) logoFx.startGlitch();
+  }
+
+  // --- CRT curvature + tearing (SVG filter, Chromium/Firefox desktop) ---
+  const warp = {
+    filter: $("#crtFilter"), map: $("#warpMap"), disp: $("#warpDisp"),
+    band: $("#tearBand"), tear: $("#tearDisp"), frame: $(".frame")
+  };
+  const isSafari = /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
+  const warpOK = () => !isSafari && warp.filter && innerWidth > 820;
+  const CURVE = 0.022; // fisheye strength
+
+  function buildWarp() {
+    const on = settings.vfx && warpOK();
+    el.body.classList.toggle("warp", on);
+    if (!on) return;
+    const W = warp.frame.offsetWidth, H = warp.frame.offsetHeight;
+    if (!W || !H) return;
+    const N = 256, cv = document.createElement("canvas");
+    cv.width = N; cv.height = N;
+    const g = cv.getContext("2d"), img = g.createImageData(N, N);
+    const scale = Math.ceil(2 * CURVE * Math.max(W, H)) + 2; // covers the largest shift (corners)
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const nx = (x + 0.5) / N * 2 - 1, ny = (y + 0.5) / N * 2 - 1;
+      const r2 = nx * nx + ny * ny;
+      const dx = nx * CURVE * r2 * (W / 2), dy = ny * CURVE * r2 * (H / 2);
+      const i = (y * N + x) * 4;
+      img.data[i] = Math.round(128 + (dx / scale) * 255);
+      img.data[i + 1] = Math.round(128 + (dy / scale) * 255);
+      img.data[i + 2] = 128; img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    warp.filter.setAttribute("width", W);
+    warp.filter.setAttribute("height", H);
+    warp.map.setAttribute("href", cv.toDataURL());
+    warp.map.setAttribute("width", W);
+    warp.map.setAttribute("height", H);
+    warp.disp.setAttribute("scale", scale);
+    warp.band.setAttribute("width", W);
+  }
+  new ResizeObserver(() => buildWarp()).observe(warp.frame);
+
+  function tear() {
+    if (!el.body.classList.contains("warp") || document.hidden) return;
+    const H = warp.frame.offsetHeight;
+    let steps = 2 + ((Math.random() * 4) | 0);
+    (function step() {
+      if (steps-- <= 0) { warp.tear.setAttribute("scale", 0); return; }
+      warp.band.setAttribute("y", Math.random() * H);
+      warp.band.setAttribute("height", 3 + Math.random() * 40);
+      warp.tear.setAttribute("scale", (Math.random() < 0.5 ? -1 : 1) * (12 + Math.random() * 46));
+      setTimeout(step, 35 + Math.random() * 60);
+    })();
+  }
 
   function scheduleGlitch() {
     setTimeout(() => {
       if (settings.vfx && !document.hidden) {
-        drawLogo(true);
-        if (Math.random() < 0.3) { el.crt.classList.add("jolt"); setTimeout(() => el.crt.classList.remove("jolt"), 200); }
-        setTimeout(() => drawLogo(false), 90 + Math.random() * 120);
+        const roll = Math.random();
+        if (roll < 0.45) drawLogo(true);
+        else if (roll < 0.8) tear();
+        else { drawLogo(true); tear(); el.crt.classList.add("jolt"); setTimeout(() => el.crt.classList.remove("jolt"), 200); }
       }
       scheduleGlitch();
-    }, 2500 + Math.random() * 5500);
+    }, 2200 + Math.random() * 5000);
   }
 
   /* ------------------------------------------------------------------
@@ -793,7 +883,7 @@
     clearTimeout(bootTimer);
     bootEl.classList.add("out");
     el.crt.classList.add("jolt");
-    setTimeout(() => { bootEl.classList.add("hidden"); el.crt.classList.remove("jolt"); drawLogo(true); setTimeout(() => drawLogo(), 140); }, 360);
+    setTimeout(() => { bootEl.classList.add("hidden"); el.crt.classList.remove("jolt"); drawLogo(true); tear(); }, 360);
   }
   bootEl.addEventListener("click", endBoot);
 
@@ -802,8 +892,10 @@
      ------------------------------------------------------------------ */
   renderChrome();
   window.addEventListener("hashchange", onHash);
+  renderLogo();
+  initLogoGlitch();
   onHash();
-  drawLogo();
+  buildWarp();
   if (settings.vfx) startNoise();
   scheduleGlitch();
   startBoot();

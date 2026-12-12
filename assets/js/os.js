@@ -19,10 +19,13 @@
   const settings = {
     lang: saved.lang || ((navigator.language || "en").toLowerCase().startsWith("fr") ? "fr" : "en"),
     vfx: saved.vfx !== undefined ? saved.vfx : !reduceMotion,
-    music: saved.music !== undefined ? saved.music : true // starts after the first click/key if the browser blocks autoplay
+    music: saved.music !== undefined ? saved.music : true, // starts after the first click/key if the browser blocks autoplay
+    noise: saved.noise !== undefined ? saved.noise : true,
+    // individual effects (all under the VFX master switch)
+    fx: Object.assign({ curve: true, tear: true, glitch: true, bloom: true, hbloom: true, flare: true, static: true, scan: true, chroma: true, flicker: true, vignette: true }, saved.fx || {})
   };
   function saveSettings() {
-    try { localStorage.setItem(STORE, JSON.stringify({ lang: settings.lang, vfx: settings.vfx, music: settings.music })); } catch (e) {}
+    try { localStorage.setItem(STORE, JSON.stringify({ lang: settings.lang, vfx: settings.vfx, music: settings.music, noise: settings.noise, fx: settings.fx })); } catch (e) {}
   }
 
   const t = (v) => (v && typeof v === "object" ? (v[settings.lang] ?? v.en) : v);
@@ -37,6 +40,13 @@
     settings: { en: "< SETTINGS >", fr: "< RÉGLAGES >" },
     language: { en: "Language", fr: "Langue" },
     music: { en: "Music", fr: "Musique" },
+    noise: { en: "Noise", fr: "Bruit" },
+    fxNames: {
+      curve: { en: "Curve", fr: "Courbure" }, tear: { en: "Tearing", fr: "Déchirure" }, glitch: { en: "Glitch", fr: "Glitch" },
+      bloom: { en: "Bloom", fr: "Bloom" }, hbloom: { en: "H-Bloom", fr: "Bloom H" }, flare: { en: "Flare", fr: "Reflet" },
+      static: { en: "Static", fr: "Statique" }, scan: { en: "Scanlines", fr: "Balayage" }, chroma: { en: "Chroma", fr: "Chroma" },
+      flicker: { en: "Flicker", fr: "Scintill." }, vignette: { en: "Vignette", fr: "Vignette" }
+    },
     on: { en: "ON", fr: "ON" },
     off: { en: "OFF", fr: "OFF" },
     cookies: { en: "Uses CACHE & COOKIES", fr: "Utilise CACHE & COOKIES" },
@@ -138,17 +148,21 @@
     el.hint.textContent = t(UI.hint);
     el.cookie.textContent = t(UI.cookies);
     el.cmd.placeholder = "_";
-    el.body.classList.toggle("vfx", settings.vfx);
     renderSettings();
+    startMarquee();
   }
 
   function renderSettings() {
     const onoff = (b) => t(b ? UI.on : UI.off);
-    el.settings.innerHTML = [
+    const rows = [
       ["lang", `${t(UI.language)} = ${settings.lang.toUpperCase()};`],
-      ["vfx", `VFX = ${onoff(settings.vfx)};`],
-      ["music", `${t(UI.music)} = ${onoff(settings.music)};`]
-    ].map(([k, label]) => `<li><button type="button" class="setting" data-setting="${k}">${esc(label)}</button></li>`).join("");
+      ["music", `${t(UI.music)} = ${onoff(settings.music)};`],
+      ["noise", `${t(UI.noise)} = ${onoff(settings.noise)};`],
+      ["vfx", `VFX = ${onoff(settings.vfx)};`]
+    ].map(([k, label]) => `<li><button type="button" class="setting" data-setting="${k}">${esc(label)}</button></li>`);
+    Object.keys(settings.fx).forEach((k) => rows.push(
+      `<li><button type="button" class="setting sub${settings.vfx ? "" : " off"}" data-fx="${k}">${esc(t(UI.fxNames[k]))} = ${onoff(settings.fx[k])};</button></li>`));
+    el.settings.innerHTML = rows.join("");
   }
 
   function renderMenu() {
@@ -226,6 +240,28 @@
     renderContent(animate);
     state.cursor.files = 0;
     syncCursor();
+  }
+
+  /* ------------------------------------------------------------------
+     Tagline: scrolls one character cell at a time, so it stays on the
+     grid; pauses while hovered or focused
+     ------------------------------------------------------------------ */
+  let mqTimer = 0, mqOffset = 0;
+  function startMarquee() {
+    clearInterval(mqTimer);
+    const m = el.marquee, wrap = m.parentElement.parentElement;
+    let paused = false;
+    wrap.onmouseenter = () => (paused = true);
+    wrap.onmouseleave = () => (paused = false);
+    wrap.onfocusin = () => (paused = true);
+    wrap.onfocusout = () => (paused = false);
+    mqTimer = setInterval(() => {
+      if (paused || document.hidden) return;
+      const half = Math.round(m.scrollWidth / 2 / cell.w) * cell.w;
+      mqOffset += cell.w;
+      if (mqOffset >= half) mqOffset -= half;
+      m.style.transform = `translateX(${-mqOffset.toFixed(2)}px)`;
+    }, reduceMotion ? 400 : 140);
   }
 
   /* ------------------------------------------------------------------
@@ -373,9 +409,12 @@
   function onHashForce() { state.view = "node"; render(true); }
 
   el.settings.addEventListener("click", (e) => {
+    const fxb = e.target.closest("[data-fx]");
+    if (fxb) { setFx(fxb.dataset.fx, !settings.fx[fxb.dataset.fx]); const a = el.settings.querySelector(`[data-fx="${fxb.dataset.fx}"]`); if (a) a.focus(); return; }
     const b = e.target.closest("[data-setting]");
     if (!b) return;
     const k = b.dataset.setting;
+    if (k === "noise") setNoise(!settings.noise);
     if (k === "lang") setLang(settings.lang === "en" ? "fr" : "en");
     if (k === "vfx") setVfx(!settings.vfx);
     if (k === "music") setMusic(!settings.music);
@@ -386,10 +425,11 @@
   function setLang(l) { settings.lang = l; saveSettings(); renderChrome(); render(false); }
   function setVfx(v) {
     settings.vfx = v; saveSettings(); renderChrome();
-    if (v) startNoise(); else stopNoise();
-    buildWarp();
+    buildFx();
   }
-  function setMusic(v) { settings.music = v; saveSettings(); renderSettings(); v ? audioOn() : audioOff(); }
+  function setMusic(v) { settings.music = v; saveSettings(); renderSettings(); audioOn(); }
+  function setNoise(v) { settings.noise = v; saveSettings(); renderSettings(); audioOn(); }
+  function setFx(k, v) { settings.fx[k] = v; saveSettings(); renderSettings(); buildFx(); }
 
   /* ------------------------------------------------------------------
      Command line
@@ -416,7 +456,9 @@
         ["CLS", en ? "clear the screen" : "effacer l'écran"],
         ["LANG EN|FR", en ? "change language" : "changer de langue"],
         ["VFX ON|OFF", en ? "CRT effects" : "effets CRT"],
-        ["MUSIC ON|OFF", en ? "ambient music" : "musique d'ambiance"],
+        ["MUSIC ON|OFF", en ? "background music" : "musique de fond"],
+        ["NOISE ON|OFF", en ? "room noise" : "bruit de fond"],
+        ["FX <name> ON|OFF", en ? "one effect (curve, bloom...)" : "un effet (curve, bloom...)"],
         ["WHOAMI", en ? "who is Loupyboy?" : "qui est Loupyboy ?"],
         ["HIRE", en ? "work with me" : "travailler avec moi"],
         ["VER / DATE / REBOOT", ""]
@@ -456,6 +498,13 @@
     },
     vfx(a) { a = (a || "").toLowerCase(); if (a === "on" || a === "off") { setVfx(a === "on"); print("VFX = " + a.toUpperCase() + ";"); } else print("VFX ON | VFX OFF", "err"); },
     music(a) { a = (a || "").toLowerCase(); if (a === "on" || a === "off") { setMusic(a === "on"); print("Music = " + a.toUpperCase() + ";"); } else print("MUSIC ON | MUSIC OFF", "err"); },
+    noise(a) { a = (a || "").toLowerCase(); if (a === "on" || a === "off") { setNoise(a === "on"); print("Noise = " + a.toUpperCase() + ";"); } else print("NOISE ON | NOISE OFF", "err"); },
+    fx(a) {
+      const [k, v] = (a || "").toLowerCase().split(/\s+/);
+      const key = Object.keys(settings.fx).find((x) => x === k || norm(t(UI.fxNames[x])) === norm(k || ""));
+      if (key && (v === "on" || v === "off")) { setFx(key, v === "on"); print(`${t(UI.fxNames[key])} = ${v.toUpperCase()};`); }
+      else print("FX <" + Object.keys(settings.fx).join("|").toUpperCase() + "> ON|OFF", "err");
+    },
     whoami() { go(find("about/whoami")); return true; },
     hire() { go(find("contracts/help")); return true; },
     contact() { go(find("contact")); return true; },
@@ -557,7 +606,7 @@
      ------------------------------------------------------------------ */
   const PG = window.PowerGlitch;
   function glitchOnce(target, strong) {
-    if (!PG || !settings.vfx || !target) return;
+    if (!PG || !fxOn("glitch") || !target) return;
     const fx = PG.glitch(target, {
       playMode: "manual",
       createContainers: true,
@@ -582,24 +631,17 @@
     logoFx.containers.forEach((c) => c.querySelectorAll("[data-islayer]").forEach((n) => n.removeAttribute("id")));
   }
   function drawLogo(glitch) {
-    if (glitch && logoFx && settings.vfx) logoFx.startGlitch();
+    if (glitch && logoFx && fxOn("glitch")) logoFx.startGlitch();
   }
 
-  // --- CRT curvature + tearing (SVG filter, Chromium/Firefox desktop) ---
-  const warp = {
-    filter: $("#crtFilter"), map: $("#warpMap"), disp: $("#warpDisp"),
-    band: $("#tearBand"), tear: $("#tearDisp"), frame: $(".frame")
-  };
+  // --- CRT filter chain (SVG, Chromium/Firefox desktop): tearing, curve, bloom, horizontal bloom ---
+  const warp = { filter: $("#crtFilter"), frame: $(".frame") };
   const isSafari = /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
-  const warpOK = () => !isSafari && warp.filter && innerWidth > 820;
+  const svgOK = () => !isSafari && !!warp.filter && innerWidth > 820;
   const CURVE = 0.022; // fisheye strength
+  const fxOn = (k) => settings.vfx && settings.fx[k];
 
-  function buildWarp() {
-    const on = settings.vfx && warpOK();
-    el.body.classList.toggle("warp", on);
-    if (!on) return;
-    const W = warp.frame.offsetWidth, H = warp.frame.offsetHeight;
-    if (!W || !H) return;
+  function warpMap(W, H) {
     const N = 256, cv = document.createElement("canvas");
     cv.width = N; cv.height = N;
     const g = cv.getContext("2d"), img = g.createImageData(N, N);
@@ -614,21 +656,64 @@
       img.data[i + 2] = 128; img.data[i + 3] = 255;
     }
     g.putImageData(img, 0, 0);
-    warp.filter.setAttribute("width", W);
-    warp.filter.setAttribute("height", H);
-    warp.map.setAttribute("href", cv.toDataURL());
-    warp.map.setAttribute("width", W);
-    warp.map.setAttribute("height", H);
-    warp.disp.setAttribute("scale", scale);
-    warp.band.setAttribute("width", W);
+    return { href: cv.toDataURL(), scale };
   }
-  new ResizeObserver(() => buildWarp()).observe(warp.frame);
+
+  function buildFx() {
+    const b = el.body.classList;
+    b.toggle("vfx", settings.vfx);
+    Object.keys(settings.fx).forEach((k) => b.toggle("fx-" + k, fxOn(k)));
+    const W = warp.frame.offsetWidth, H = warp.frame.offsetHeight;
+    const useSvg = settings.vfx && svgOK() && W && H && (fxOn("curve") || fxOn("tear") || fxOn("bloom") || fxOn("hbloom"));
+    b.toggle("warp", !!useSvg);
+    const parts = [];
+    if (useSvg) {
+      let src = "SourceGraphic", p = "";
+      if (fxOn("tear")) {
+        p += `<feFlood flood-color="rgb(128,128,128)" result="neutral"/>
+<feFlood id="tearBand" flood-color="rgb(255,128,128)" x="0" y="-200" width="${W}" height="0" result="band"/>
+<feMerge result="tearMap"><feMergeNode in="neutral"/><feMergeNode in="band"/></feMerge>
+<feDisplacementMap id="tearDisp" in="${src}" in2="tearMap" scale="0" xChannelSelector="R" yChannelSelector="G" result="torn"/>`;
+        src = "torn";
+      }
+      if (fxOn("curve")) {
+        const m = warpMap(W, H);
+        p += `<feImage href="${m.href}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" result="warpMap"/>
+<feDisplacementMap in="${src}" in2="warpMap" scale="${m.scale}" xChannelSelector="R" yChannelSelector="G" result="curved"/>`;
+        src = "curved";
+      }
+      // only the bright parts (text, lines, highlights) glow: threshold, blur, then screen on top
+      const bright = (inp, out) => `<feComponentTransfer in="${inp}" result="${out}"><feFuncR type="linear" slope="2.2" intercept="-1.1"/><feFuncG type="linear" slope="2.2" intercept="-1.1"/><feFuncB type="linear" slope="2.2" intercept="-1.1"/></feComponentTransfer>`;
+      const gain = (inp, out, k) => `<feComponentTransfer in="${inp}" result="${out}"><feFuncR type="linear" slope="${k}"/><feFuncG type="linear" slope="${k}"/><feFuncB type="linear" slope="${k}"/></feComponentTransfer>`;
+      if (fxOn("bloom") || fxOn("hbloom")) p += bright(src, "hi");
+      if (fxOn("bloom")) {
+        p += `<feGaussianBlur in="hi" stdDeviation="4" result="b1"/>${gain("b1", "b2", 0.8)}<feBlend in="${src}" in2="b2" mode="screen" result="bloomed"/>`;
+        src = "bloomed";
+      }
+      if (fxOn("hbloom")) {
+        p += `<feGaussianBlur in="hi" stdDeviation="60 1" result="h1"/>${gain("h1", "h2", 0.9)}<feBlend in="${src}" in2="h2" mode="screen" result="hbloomed"/>`;
+      }
+      warp.filter.setAttribute("x", 0); warp.filter.setAttribute("y", 0);
+      warp.filter.setAttribute("width", W); warp.filter.setAttribute("height", H);
+      warp.filter.innerHTML = p;
+      warp.band = $("#tearBand"); warp.tear = $("#tearDisp");
+      parts.push("url(#crtFilter)");
+    } else {
+      warp.band = warp.tear = null;
+      if (fxOn("bloom")) parts.push("drop-shadow(0 0 5px rgba(255,255,255,.35))"); // cheap fallback
+    }
+    if (fxOn("chroma")) parts.push("drop-shadow(-1px 0 0 rgba(255,40,70,.55))", "drop-shadow(1px 0 0 rgba(40,150,255,.55))");
+    warp.frame.style.filter = parts.length ? parts.join(" ") : "none";
+  }
+  const buildWarp = buildFx;
+  new ResizeObserver(() => buildFx()).observe(warp.frame);
 
   function tear() {
-    if (!el.body.classList.contains("warp") || document.hidden) return;
+    if (!fxOn("tear") || !warp.tear || document.hidden) return;
     const H = warp.frame.offsetHeight;
     let steps = 2 + ((Math.random() * 4) | 0);
     (function step() {
+      if (!warp.tear) return;
       if (steps-- <= 0) { warp.tear.setAttribute("scale", 0); return; }
       warp.band.setAttribute("y", Math.random() * H);
       warp.band.setAttribute("height", 3 + Math.random() * 40);
@@ -643,7 +728,7 @@
         const roll = Math.random();
         if (roll < 0.45) drawLogo(true);
         else if (roll < 0.8) tear();
-        else { drawLogo(true); tear(); el.crt.classList.add("jolt"); setTimeout(() => el.crt.classList.remove("jolt"), 200); }
+        else { drawLogo(true); tear(); if (fxOn("glitch")) { el.crt.classList.add("jolt"); setTimeout(() => el.crt.classList.remove("jolt"), 200); } }
       }
       scheduleGlitch();
     }, 2200 + Math.random() * 5000);
@@ -740,7 +825,7 @@
       g.lineWidth = 2 * dpr;
       if (settings.vfx) { g.shadowColor = "rgba(255,255,255,.6)"; g.shadowBlur = 6 * dpr; }
       g.beginPath();
-      const live = audio && settings.music;
+      const live = audio && (settings.music || settings.noise);
       if (live) audio.analyser.getByteTimeDomainData(buf);
       const N = 96;
       for (let i = 0; i <= N; i++) {
@@ -809,19 +894,20 @@
     if (!h.playing()) { h.volume(0); h.play(); }
     h.fade(h.volume(), vol, 1200);
   }
-  function fadeOut(h) {
+  function fadeOut(h, still) {
     if (!h || !h.playing()) return;
     h.fade(h.volume(), 0, 500);
-    h.once("fade", () => { if (!settings.music) h.pause(); });
+    h.once("fade", () => { if (!still()) h.pause(); });
   }
+  // start or stop each layer to match the Music and Noise settings
   function audioOn() {
     if (!H) return;
-    fadeIn(H.noise, 0.35);
-    fadeIn(H.bgm, 0.5);
+    settings.noise ? fadeIn(H.noise, 0.35) : fadeOut(H.noise, () => settings.noise);
+    settings.music ? fadeIn(H.bgm, 0.5) : fadeOut(H.bgm, () => settings.music);
     audioGraph();
     const s = $("#scope"); if (s) startScope(s);
   }
-  function audioOff() { if (H) { fadeOut(H.noise); fadeOut(H.bgm); } }
+  function audioOff() { if (H) { fadeOut(H.noise, () => settings.noise); fadeOut(H.bgm, () => settings.music); } }
   function playWelcome() { if (H && settings.music) H.welcome.play(); }
   function blip(freq = 880, vol = 0.02) {
     if (!settings.music || !audioGraph() || audio.ctx.state !== "running") return;
@@ -833,7 +919,7 @@
     o.start(); o.stop(ctx.currentTime + 0.06);
   }
   // browsers only allow sound after a first click or key press
-  const unlock = () => { if (settings.music) { audioOn(); } removeEventListener("pointerdown", unlock); removeEventListener("keydown", unlock); };
+  const unlock = () => { audioOn(); removeEventListener("pointerdown", unlock); removeEventListener("keydown", unlock); };
   addEventListener("pointerdown", unlock);
   addEventListener("keydown", unlock);
 
@@ -904,8 +990,9 @@
     grid.y = r.top + parseFloat(cs.paddingTop);
     sizeLogo();
     [el.menu, el.settings, $(".logo-cell > div"), $(".side-top .loader-wrap"), $(".foot-left .ft"), $(".prompt .pl")].forEach((n) => snap(n));
-    snap($(".tagline .mq-wrap"), "y");
+    snap($(".tagline .mq-wrap"));
     snap($(".side-title span"));
+    snap($("#hint"));
     const pc = $("#portrait"); if (pc) snap(pc.parentElement);
     const sc = $(".scope"); if (sc) snap(sc);
   }
@@ -920,7 +1007,9 @@
       cursorEl.classList.remove("away");
       if (x === lastX && y === lastY) return;
       lastX = x; lastY = y;
-      cursorEl.style.transform = `translate(${x}px, ${y}px)`;
+      // the cursor lives inside the frame (so the CRT curve bends it like the text)
+      const fr = warp.frame.getBoundingClientRect();
+      cursorEl.style.transform = `translate(${x - fr.left - warp.frame.clientLeft}px, ${y - fr.top - warp.frame.clientTop}px)`;
       const t = e.target;
       cursorEl.classList.toggle("hover", !!(t.closest && t.closest("a, button, input, .entry")));
     }, { passive: true });
@@ -995,7 +1084,7 @@
     try { booted = sessionStorage.getItem("loupyos-booted"); } catch (e) {}
     if (booted || !settings.vfx) {
       bootEl.classList.add("hidden");
-      if (settings.music) audioOn(); // plays now, or on the first click
+      audioOn(); // plays now, or on the first click
       return;
     }
     try { sessionStorage.setItem("loupyos-booted", "1"); } catch (e) {}
@@ -1009,7 +1098,7 @@
     clearTimeout(bootTimer);
     phase = "text";
     introEl.classList.add("gone");
-    if (settings.music) setTimeout(audioOn, 300);
+    setTimeout(audioOn, 300);
     let line = 0, ch = 0, out = "";
     const tick = () => {
       if (!bootActive) return;
@@ -1028,7 +1117,7 @@
     clearTimeout(bootTimer);
     bootEl.classList.add("out");
     el.crt.classList.add("jolt");
-    if (settings.music) audioOn();
+    audioOn();
     setTimeout(() => { bootEl.classList.add("hidden"); el.crt.classList.remove("jolt"); drawLogo(true); tear(); alignGrid(); }, 360);
   }
   bootEl.addEventListener("click", skipBoot);
@@ -1045,8 +1134,7 @@
   (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { measureCell(); render(false); });
   loaderStartFor(1600);
   var loaderReady = true;
-  buildWarp();
-  if (settings.vfx) startNoise();
+  buildFx();
   scheduleGlitch();
   startBoot();
 })();

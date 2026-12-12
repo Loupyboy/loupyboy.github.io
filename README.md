@@ -1,2 +1,36 @@
 # loupyboy.github.io
-My new, improved Portfolio
+
+Portfolio of Loupyboy (Loup Dauty), running on **LoupyOS 1.3**, a tiny fake
+MS-DOS-style operating system in plain HTML/CSS/JS. No build step: GitHub Pages
+serves the files as they are.
+
+## Files
+
+| Path | What it is |
+| --- | --- |
+| `index.html` | Page skeleton (frame, panels, prompt) |
+| `assets/js/fs.js` | **All the content.** A virtual file system: every DIR/TXT/LNK is a page |
+| `assets/js/os.js` | The "OS": menu, routing, command line, settings, CRT effects, sound |
+| `assets/css/os.css` | Look & feel, plus the mobile layout |
+| `assets/img/portrait.png` | Portrait source, pixelated at runtime (swap in any photo) |
+| `assets/img/rpst.gif` | RPST logo shown on the intro |
+| `assets/audio/` | Placeholder sounds (generated, royalty-free): `ambience/noise.ogg`, `bgm/bgm.ogg`, `sfx/welcome.ogg`. Replace with files of the same name |
+| `assets/vendor/` | PowerGlitch (MIT) and Howler.js (MIT) |
+
+## Editing content
+
+Open `assets/js/fs.js` and add or edit a node. The menu, the URL (`#/skills/music`),
+the `DIR`/`CD`/`TYPE` commands and keyboard navigation pick it up automatically.
+Every text has an `en` and a `fr` version. Lines tagged `EDIT ME` are draft copy.
+
+## Controls
+
+- Mouse, or arrow keys + Enter, Esc to go back
+- Type anywhere to use the command line (`HELP` lists the commands)
+- Settings: Language EN/FR, VFX on/off (CRT effects), Music on/off (procedural ambient)
+
+## Local preview
+
+```sh
+python3 -m http.server
+```

@@ -41,6 +41,7 @@
     language: { en: "Language", fr: "Langue" },
     music: { en: "Music", fr: "Musique" },
     noise: { en: "Noise", fr: "Bruit" },
+    autoNote: { en: "off to keep it smooth", fr: "coupé pour rester fluide" },
     fxNames: {
       skull: { en: "Skull", fr: "Crâne" }, curve: { en: "Curve", fr: "Courbure" }, tear: { en: "Tearing", fr: "Déchirure" }, glitch: { en: "Glitch", fr: "Glitch" },
       bloom: { en: "Bloom", fr: "Bloom" }, hbloom: { en: "H-Bloom", fr: "Bloom H" }, flare: { en: "Flare", fr: "Reflet" },
@@ -161,7 +162,8 @@
       ["vfx", `VFX = ${onoff(settings.vfx)};`]
     ].map(([k, label]) => `<li><button type="button" class="setting" data-setting="${k}">${esc(label)}</button></li>`);
     Object.keys(settings.fx).forEach((k) => rows.push(
-      `<li><button type="button" class="setting sub${settings.vfx ? "" : " off"}" data-fx="${k}">${esc(t(UI.fxNames[k]))} = ${onoff(settings.fx[k])};</button></li>`));
+      `<li><button type="button" class="setting sub${settings.vfx ? "" : " off"}" data-fx="${k}">${esc(t(UI.fxNames[k]))} = ${onoff(settings.fx[k])};${autoOff.has(k) ? " *" : ""}</button></li>`));
+    if (autoOff.size) rows.push(`<li class="auto-note">* ${esc(t(UI.autoNote))}</li>`);
     el.settings.innerHTML = rows.join("");
   }
 
@@ -429,7 +431,7 @@
   }
   function setMusic(v) { settings.music = v; saveSettings(); renderSettings(); audioOn(); }
   function setNoise(v) { settings.noise = v; saveSettings(); renderSettings(); audioOn(); }
-  function setFx(k, v) { settings.fx[k] = v; saveSettings(); renderSettings(); buildFx(); }
+  function setFx(k, v) { settings.fx[k] = v; autoOff.delete(k); if (v) autoGuard.userOn.add(k); saveSettings(); renderSettings(); buildFx(); }
 
   /* ------------------------------------------------------------------
      Command line
@@ -659,6 +661,20 @@
     return { href: cv.toDataURL(), scale };
   }
 
+  // where a point of the page appears once the curve filter is applied
+  // (inverse of the displacement map, solved in a few iterations)
+  function curvePoint(sx, sy) {
+    if (!(el.body.classList.contains("warp") && fxOn("curve"))) return [sx, sy];
+    const r = warp.frame.getBoundingClientRect(), W = r.width, H = r.height;
+    let px = sx, py = sy;
+    for (let i = 0; i < 4; i++) {
+      const nx = ((px - r.left) / W) * 2 - 1, ny = ((py - r.top) / H) * 2 - 1, r2 = nx * nx + ny * ny;
+      px = sx - nx * CURVE * r2 * (W / 2);
+      py = sy - ny * CURVE * r2 * (H / 2);
+    }
+    return [px, py];
+  }
+
   function buildFx() {
     const b = el.body.classList;
     b.toggle("vfx", settings.vfx);
@@ -812,8 +828,13 @@
     cancelAnimationFrame(scopeRAF);
     const g = cv.getContext("2d");
     const buf = new Uint8Array(256);
+    let lastDraw = 0;
     (function frame(ts) {
       if (!cv.isConnected) return;
+      // ~20 fps is plenty for the little scope, and every redraw inside the
+      // CRT frame makes the browser re-run the frame's filter
+      if (ts - lastDraw < 50) { scopeRAF = requestAnimationFrame(frame); return; }
+      lastDraw = ts;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
       if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -927,16 +948,19 @@
      Flare: the glare drifts slowly after the mouse
      ------------------------------------------------------------------ */
   const flare = $("#flare");
-  const fl = { x: 0.58, y: 0.42, tx: 0.58, ty: 0.42 };
-  addEventListener("pointermove", (e) => { fl.tx = 0.35 + (e.clientX / innerWidth) * 0.3; fl.ty = 0.3 + (e.clientY / innerHeight) * 0.25; }, { passive: true });
-  (function flareLoop() {
-    if (settings.vfx && !document.hidden) {
-      fl.x += (fl.tx - fl.x) * 0.04; fl.y += (fl.ty - fl.y) * 0.04;
-      flare.style.setProperty("--fx", (fl.x * 100).toFixed(2) + "%");
-      flare.style.setProperty("--fy", (fl.y * 100).toFixed(2) + "%");
-    }
-    requestAnimationFrame(flareLoop);
-  })();
+  // offsets are in % of the screen; the layer is moved with transform only
+  const fl = { x: 8, y: -8, tx: 8, ty: -8, running: false };
+  function flareStep() {
+    fl.x += (fl.tx - fl.x) * 0.06; fl.y += (fl.ty - fl.y) * 0.06;
+    flare.style.setProperty("--fx", (fl.x / 2).toFixed(2) + "%");
+    flare.style.setProperty("--fy", (fl.y / 2).toFixed(2) + "%");
+    if (Math.abs(fl.tx - fl.x) + Math.abs(fl.ty - fl.y) > 0.05 && fxOn("flare")) requestAnimationFrame(flareStep);
+    else fl.running = false;
+  }
+  addEventListener("pointermove", (e) => {
+    fl.tx = -15 + (e.clientX / innerWidth) * 30; fl.ty = -20 + (e.clientY / innerHeight) * 25;
+    if (!fl.running && fxOn("flare")) { fl.running = true; requestAnimationFrame(flareStep); }
+  }, { passive: true });
 
   /* ------------------------------------------------------------------
      The character grid. Everything (text, logo, portrait, cursor) snaps
@@ -1007,9 +1031,9 @@
       cursorEl.classList.remove("away");
       if (x === lastX && y === lastY) return;
       lastX = x; lastY = y;
-      // the cursor lives inside the frame (so the CRT curve bends it like the text)
-      const fr = warp.frame.getBoundingClientRect();
-      cursorEl.style.transform = `translate(${x - fr.left - warp.frame.clientLeft}px, ${y - fr.top - warp.frame.clientTop}px)`;
+      // drawn outside the CRT frame (cheaper), so move it to where the curve shows that cell
+      const [wx, wy] = curvePoint(x, y);
+      cursorEl.style.transform = `translate(${wx.toFixed(1)}px, ${wy.toFixed(1)}px)`;
       const t = e.target;
       cursorEl.classList.toggle("hover", !!(t.closest && t.closest("a, button, input, .entry")));
     }, { passive: true });
@@ -1038,7 +1062,11 @@
   }
   function loaderStartFor(ms) {
     clearInterval(loaderTimer);
-    if (window.LoupySkull && fxOn("skull")) LoupySkull.flash(ms + 250);
+    if (window.LoupySkull && fxOn("skull")) {
+      const sk = $("#skull"), r = el.content.getBoundingClientRect();
+      Object.assign(sk.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+      LoupySkull.flash(ms + 250);
+    }
     loaderStart = performance.now();
     loaderEnd = loaderStart + ms;
     loaderEl.classList.remove("ok");
@@ -1122,6 +1150,42 @@
     setTimeout(() => { bootEl.classList.add("hidden"); el.crt.classList.remove("jolt"); drawLogo(true); tear(); alignGrid(); }, 360);
   }
   bootEl.addEventListener("click", skipBoot);
+
+  /* ------------------------------------------------------------------
+     Auto quality: if the page runs below ~28 fps for a few seconds, switch
+     off the heaviest effects one at a time (for this visit only; they are
+     marked with * in Settings and can be switched back on)
+     ------------------------------------------------------------------ */
+  var autoOff = new Set();
+  var autoGuard = { userOn: new Set() };
+  (function () {
+    const HEAVY = ["hbloom", "bloom", "curve", "tear"];
+    let frames = 0, start = 0, slow = 0;
+    function tick(t) {
+      if (!start) start = t;
+      frames++;
+      if (t - start >= 2500) {
+        const fps = (frames * 1000) / (t - start);
+        frames = 0; start = t;
+        if (!document.hidden && !bootActive && settings.vfx && fps < 28) slow++; else slow = 0;
+        if (slow >= 2) {
+          slow = 0;
+          const k = HEAVY.find((x) => settings.fx[x] && !autoGuard.userOn.has(x) && !autoOff.has(x));
+          if (k) { settings.fx[k] = false; autoOff.add(k); renderSettings(); buildFx(); }
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  })();
+  // auto-disabled effects are not saved: restore them for the next visit
+  const saveSettingsRaw = saveSettings;
+  saveSettings = function () {
+    const back = [...autoOff];
+    back.forEach((k) => (settings.fx[k] = true));
+    saveSettingsRaw();
+    back.forEach((k) => (settings.fx[k] = false));
+  };
 
   /* ------------------------------------------------------------------
      Start

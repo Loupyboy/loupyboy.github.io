@@ -319,9 +319,9 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
 /* red wireframe skull over the content pane while a page loads; screen
    blending keeps white text white, so it reads as being behind the text */
 .skull {
-  grid-area: content;
-  width: 100%;
-  height: 100%;
+  position: fixed;
+  left: 0; top: 0;
+  width: 0; height: 0;
   pointer-events: none;
   mix-blend-mode: screen;
   opacity: 0;
@@ -459,39 +459,52 @@ body:not(.fx-skull) .skull { display: none; }
 
 .vfx .static, .vfx .scanlines, .vfx .glow, .vfx .flare { display: block; }
 
+/* Performance note: every animated layer below moves with transform only,
+   so the browser just slides already-painted layers on the GPU instead
+   of repainting the whole screen each frame. */
+
 /* two tiled static textures that jump a few pixels in steps:
    sits over the UI and under the scanlines */
+.vfx .static { overflow: hidden; box-shadow: inset 0 0 10em rgba(0, 0, 0, .4); }
 .vfx .static::before,
 .vfx .static::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -8px 0 0 0;
   background: url("../img/ui/static1.png");
   animation: static 2s steps(4) infinite;
+  will-change: transform;
 }
 .vfx .static::after {
   background: url("../img/ui/static2.png");
   animation-duration: .8s;
 }
-.vfx .static { box-shadow: inset 0 0 10em rgba(0, 0, 0, .4); }
-@keyframes static { to { background-position: 0 4px; } }
+@keyframes static { from { transform: translateY(0); } to { transform: translateY(4px); } }
 
-/* Superhot-style glare: a hot spot and a long horizontal streak that
-   drift after the mouse (positions set by os.js) */
-.vfx .flare {
-  --fx: 58%;
-  --fy: 42%;
-  mix-blend-mode: screen;
+/* Superhot-style glare: a hot spot and a long horizontal streak. The layer
+   is twice the screen size and os.js slides it after the mouse. */
+.vfx .flare { overflow: hidden; mix-blend-mode: screen; }
+.vfx .flare::before {
+  content: "";
+  position: absolute;
+  left: -50%; top: -50%;
+  width: 200%; height: 200%;
   background:
-    radial-gradient(circle at var(--fx) var(--fy), rgba(255, 255, 255, .13), rgba(255, 255, 255, .04) 18%, transparent 40%),
-    radial-gradient(ellipse 70% 3% at var(--fx) var(--fy), rgba(255, 255, 255, .16), transparent 70%),
-    radial-gradient(ellipse 35% 1% at var(--fx) var(--fy), rgba(255, 240, 240, .25), transparent 70%),
-    linear-gradient(115deg, transparent 20%, rgba(255, 255, 255, .03) 32%, transparent 44%);
+    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .13), rgba(255, 255, 255, .04) 9%, transparent 20%),
+    radial-gradient(ellipse 35% 1.5% at 50% 50%, rgba(255, 255, 255, .16), transparent 70%),
+    radial-gradient(ellipse 17.5% .5% at 50% 50%, rgba(255, 240, 240, .25), transparent 70%);
+  transform: translate(var(--fx, 8%), var(--fy, -8%));
   animation: flarepulse 5s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 @keyframes flarepulse { 0%, 100% { opacity: 1; } 50% { opacity: .75; } 52% { opacity: .95; } }
 
-.vfx .scanlines {
+/* scanlines roll by sliding an oversized striped layer */
+.vfx .scanlines { overflow: hidden; }
+.vfx .scanlines::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: -300px; bottom: 0;
   background: repeating-linear-gradient(
     to bottom,
     rgba(0, 0, 0, 0) 0,
@@ -499,24 +512,26 @@ body:not(.fx-skull) .skull { display: none; }
     rgba(0, 0, 0, .28) 3px
   );
   animation: roll 9s linear infinite;
+  will-change: transform;
 }
+@keyframes roll { from { transform: translateY(0); } to { transform: translateY(300px); } }
 /* slow bright band rolling down the screen */
 .vfx .scanlines::after {
   content: "";
   position: absolute;
-  left: 0; right: 0;
+  left: 0; right: 0; top: 0;
   height: 18%;
-  top: -20%;
   background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .035) 50%, transparent);
   animation: rollbar 7.5s linear infinite;
+  will-change: transform;
 }
-@keyframes rollbar { to { top: 110%; } }
+@keyframes rollbar { from { transform: translateY(-110%); } to { transform: translateY(610%); } }
 
 .fx-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
-@keyframes roll { to { background-position: 0 300px; } }
 
 .vfx .glow {
   background:
+    linear-gradient(115deg, transparent 20%, rgba(255, 255, 255, .03) 32%, transparent 44%),
     radial-gradient(ellipse 45% 40% at 58% 52%, rgba(255, 255, 255, .07), transparent 70%),
     radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, .55) 100%);
   box-shadow: inset 0 0 120px 30px rgba(0, 0, 0, .8);
@@ -575,7 +590,7 @@ body:not(.fx-glitch) .glitch { animation: none !important; }
   .gridcursor, .gridcursor * { cursor: none !important; }
   .gridcursor .cursor-block {
     display: block;
-    position: absolute;
+    position: fixed;
     left: 0; top: 0;
     z-index: 20;
     width: 1ch;
@@ -677,3 +692,5 @@ body:not(.fx-glitch) .glitch { animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
 
 }
+
+.auto-note { color: var(--dim); padding-top: var(--lh); white-space: normal; }

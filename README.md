@@ -4,6 +4,8 @@ Portfolio of Loupyboy (Loup Dauty), running on **LoupyOS 1.3**, a tiny fake
 MS-DOS-style operating system in plain HTML/CSS/JS. No build step: GitHub Pages
 serves the files as they are.
 
+[[ACCESS]](https://loupyboy.github.io)
+
 ## Files
 
 | Path | What it is |
@@ -15,7 +17,7 @@ serves the files as they are.
 | `assets/css/os.css` | Look & feel, plus the mobile layout |
 | `assets/img/portrait.png` | Portrait source, pixelated at runtime (swap in any photo) |
 | `assets/img/rpst.gif` | RPST logo shown on the intro |
-| `assets/audio/` | Placeholder sounds (generated, royalty-free): `ambience/noise.ogg`, `bgm/bgm.ogg`, `sfx/welcome.ogg`. Replace with files of the same name |
+| `assets/audio/` | Sounds & soundtrack |
 | `assets/vendor/` | PowerGlitch (MIT) and Howler.js (MIT) |
 
 ## Editing content
@@ -28,10 +30,17 @@ Every text has an `en` and a `fr` version. Lines tagged `EDIT ME` are draft copy
 
 - Mouse, or arrow keys + Enter, Esc to go back
 - Type anywhere to use the command line (`HELP` lists the commands)
-- Settings: Language EN/FR, VFX on/off (CRT effects), Music on/off (procedural ambient)
+- Settings: Language EN/FR, VFX on/off (CRT effects), Music on/off (soundtrack by Kami Sensei)
 
 ## Local preview
 
 ```sh
 python3 -m http.server
 ```
+
+## Extra infos
+
+- Prototyped in Unity 2022, then rebuilt in WebGPU
+- Custom shaders
+- Custom soundtrack
+- Inspired by SUPERHOT and Pony Island

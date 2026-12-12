@@ -19,10 +19,10 @@
   const settings = {
     lang: saved.lang || ((navigator.language || "en").toLowerCase().startsWith("fr") ? "fr" : "en"),
     vfx: saved.vfx !== undefined ? saved.vfx : !reduceMotion,
-    music: false // browsers block autoplay; always starts off
+    music: saved.music !== undefined ? saved.music : true // starts after the first click/key if the browser blocks autoplay
   };
   function saveSettings() {
-    try { localStorage.setItem(STORE, JSON.stringify({ lang: settings.lang, vfx: settings.vfx })); } catch (e) {}
+    try { localStorage.setItem(STORE, JSON.stringify({ lang: settings.lang, vfx: settings.vfx, music: settings.music })); } catch (e) {}
   }
 
   const t = (v) => (v && typeof v === "object" ? (v[settings.lang] ?? v.en) : v);
@@ -211,6 +211,7 @@
 
     if ($("#portrait")) drawPortrait($("#portrait"), animate && settings.vfx);
     if ($("#scope")) startScope($("#scope"));
+    alignGrid();
   }
 
   // feedback entries are plain text (escaped), so quotes can be pasted as-is
@@ -322,7 +323,7 @@
   }
 
   document.addEventListener("keydown", (e) => {
-    if (bootActive) { endBoot(); e.preventDefault(); return; }
+    if (bootActive) { skipBoot(); e.preventDefault(); return; }
     const inCmd = e.target === el.cmd;
     if (inCmd) {
       if (e.key === "Escape") { el.cmd.blur(); e.preventDefault(); }
@@ -388,7 +389,7 @@
     if (v) startNoise(); else stopNoise();
     buildWarp();
   }
-  function setMusic(v) { settings.music = v; renderSettings(); v ? audioOn() : audioOff(); }
+  function setMusic(v) { settings.music = v; saveSettings(); renderSettings(); v ? audioOn() : audioOff(); }
 
   /* ------------------------------------------------------------------
      Command line
@@ -655,56 +656,66 @@
      ------------------------------------------------------------------ */
   const portraitImg = new Image();
   portraitImg.src = "assets/img/portrait.png";
-  let portraitCells = null;
-  const PCOLS = 48, PROWS = 37;
+  let portraitCache = { key: "", cells: null };
 
-  function portraitData() {
-    if (portraitCells) return portraitCells;
+  // brightness grid at the requested size: one cell = one character cell
+  function portraitData(cols, rows) {
+    const key = cols + "x" + rows;
+    if (portraitCache.key === key) return portraitCache.cells;
     if (!portraitImg.complete || !portraitImg.naturalWidth) return null;
     const c = document.createElement("canvas");
-    c.width = PCOLS; c.height = PROWS;
+    c.width = cols; c.height = rows;
     const g = c.getContext("2d");
-    // cover-crop to the grid's aspect ratio
-    const ar = PCOLS / (PROWS * 1.0), iw = portraitImg.naturalWidth, ih = portraitImg.naturalHeight;
+    // cover-crop to the on-screen aspect ratio (cells are taller than wide)
+    const ar = (cols * cell.w) / (rows * cell.h), iw = portraitImg.naturalWidth, ih = portraitImg.naturalHeight;
     let sw = iw, sh = iw / ar; if (sh > ih) { sh = ih; sw = ih * ar; }
-    g.drawImage(portraitImg, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, PCOLS, PROWS);
-    const d = g.getImageData(0, 0, PCOLS, PROWS).data;
+    g.drawImage(portraitImg, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, cols, rows);
+    const d = g.getImageData(0, 0, cols, rows).data;
     const lum = [];
-    for (let i = 0; i < PCOLS * PROWS; i++) lum.push(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]);
+    for (let i = 0; i < cols * rows; i++) lum.push(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]);
     // auto-levels: stretch the 5th–95th percentile to full range for a punchy look
     const sorted = lum.slice().sort((a, b) => a - b);
     const lo = sorted[Math.floor(sorted.length * 0.05)], hi = sorted[Math.floor(sorted.length * 0.95)];
-    portraitCells = lum.map((l) => {
+    const cells = lum.map((l) => {
       const v = Math.min(1, Math.max(0, (l - lo) / Math.max(1, hi - lo)));
       return Math.round(Math.pow(v, 1.15) * 5) / 5; // 6 gray levels
     });
-    return portraitCells;
+    portraitCache = { key, cells };
+    return cells;
   }
 
   function drawPortrait(cv, animate) {
-    const cells = portraitData();
-    if (!cells) { portraitImg.onload = () => { const c = $("#portrait"); if (c) drawPortrait(c, animate); }; return; }
+    // size the canvas to whole character cells that fit the frame
+    const box = cv.parentElement;
+    const cols = Math.max(8, Math.floor(box.clientWidth / cell.w));
+    const rows = Math.max(6, Math.round((cols * cell.w) / 1.29 / cell.h));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.round(cell.w * dpr * 100) / 100, ch = cell.h * dpr;
+    cv.width = Math.round(cols * cw); cv.height = Math.round(rows * ch);
+    cv.style.width = cols * cell.w + "px";
+    cv.style.height = rows * cell.h + "px";
+    const cells = portraitData(cols, rows);
+    if (!cells) { portraitImg.onload = () => { const c = $("#portrait"); if (c) { drawPortrait(c, animate); alignGrid(); } }; return; }
     const g = cv.getContext("2d");
-    const cw = cv.width / PCOLS, ch = cv.height / PROWS;
     const paintRow = (r) => {
-      for (let c = 0; c < PCOLS; c++) {
-        const v = cells[r * PCOLS + c];
+      for (let c = 0; c < cols; c++) {
+        const v = cells[r * cols + c];
         const base = Math.round(45 + v * 210);
         g.fillStyle = `rgb(${base},${base},${base + 3})`;
-        g.fillRect(c * cw, r * ch, cw, ch);
-        g.fillStyle = "rgba(0,0,0,.18)"; // faint grid, like character cells
-        g.fillRect(c * cw + cw - 1, r * ch, 1, ch);
-        g.fillRect(c * cw, r * ch + ch - 1, cw, 1);
+        g.fillRect(c * cw, r * ch, cw + 0.5, ch);
+        g.fillStyle = "rgba(0,0,0,.2)"; // faint grid, like character cells
+        g.fillRect(c * cw + cw - dpr, r * ch, dpr, ch);
+        g.fillRect(c * cw, r * ch + ch - dpr, cw, dpr);
       }
     };
     g.fillStyle = "#0d0c11"; g.fillRect(0, 0, cv.width, cv.height);
-    if (!animate) { for (let r = 0; r < PROWS; r++) paintRow(r); return; }
+    if (!animate) { for (let r = 0; r < rows; r++) paintRow(r); return; }
     let r = 0;
     const tok = state.typeToken;
     (function step() {
       if (tok !== state.typeToken || !cv.isConnected) return;
-      for (let k = 0; k < 2 && r < PROWS; k++, r++) paintRow(r);
-      if (r < PROWS) requestAnimationFrame(step);
+      for (let k = 0; k < 2 && r < rows; k++, r++) paintRow(r);
+      if (r < rows) requestAnimationFrame(step);
     })();
   }
 
@@ -751,10 +762,11 @@
   /* ------------------------------------------------------------------
      Noise overlay
      ------------------------------------------------------------------ */
-  const noiseCanvas = $("#noise");
+  const noiseCanvas = $("#noise"); // legacy canvas noise, replaced by the .static overlay
   let noiseTimer = 0;
   function startNoise() {
     stopNoise();
+    if (!noiseCanvas) return;
     const w = 200, h = 120;
     noiseCanvas.width = w; noiseCanvas.height = h;
     const g = noiseCanvas.getContext("2d");
@@ -772,67 +784,47 @@
   function stopNoise() { clearInterval(noiseTimer); }
 
   /* ------------------------------------------------------------------
-     Sound: a small procedural ambient loop + UI blips (Web Audio)
+     Sound (Howler.js): three layers, like a real terminal room
+       ambience/noise.ogg  looping room/server noise
+       bgm/bgm.ogg         looping background music
+       sfx/welcome.ogg     one-shot chime on the intro
+     The files are placeholders: drop new .ogg files at the same paths.
      ------------------------------------------------------------------ */
-  let audio = null;
-  function audioInit() {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    const ctx = new AC();
-    const master = ctx.createGain(); master.gain.value = 0;
-    const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
-    master.connect(analyser); analyser.connect(ctx.destination);
-
-    // drone
-    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 380; lp.Q.value = 4;
-    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07;
-    const lfoGain = ctx.createGain(); lfoGain.gain.value = 220;
-    lfo.connect(lfoGain); lfoGain.connect(lp.frequency); lfo.start();
-    const droneGain = ctx.createGain(); droneGain.gain.value = 0.22;
-    [55, 55.35, 82.4].forEach((f, i) => {
-      const o = ctx.createOscillator(); o.type = i === 2 ? "triangle" : "sawtooth"; o.frequency.value = f;
-      o.connect(lp); o.start();
-    });
-    lp.connect(droneGain); droneGain.connect(master);
-
-    // echoing arpeggio
-    const delay = ctx.createDelay(); delay.delayTime.value = 0.42;
-    const fb = ctx.createGain(); fb.gain.value = 0.38;
-    delay.connect(fb); fb.connect(delay); delay.connect(master);
-    const notes = [220, 261.6, 293.7, 329.6, 392, 440, 523.3];
-    let next = ctx.currentTime + 0.5;
-    const sched = setInterval(() => {
-      while (next < ctx.currentTime + 1) {
-        if (Math.random() < 0.55) {
-          const o = ctx.createOscillator(); o.type = "square";
-          o.frequency.value = notes[(Math.random() * notes.length) | 0] * (Math.random() < 0.2 ? 2 : 1);
-          const gn = ctx.createGain(); gn.gain.setValueAtTime(0.0001, next);
-          gn.gain.exponentialRampToValueAtTime(0.035, next + 0.01);
-          gn.gain.exponentialRampToValueAtTime(0.0001, next + 0.35);
-          const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1400;
-          o.connect(f); f.connect(gn); gn.connect(master); gn.connect(delay);
-          o.start(next); o.stop(next + 0.4);
-        }
-        next += 0.25;
-      }
-    }, 200);
-    return { ctx, master, analyser, sched };
+  const H = window.Howl ? {
+    noise: new Howl({ src: ["assets/audio/ambience/noise.ogg"], loop: true, volume: 0.35, preload: true }),
+    bgm: new Howl({ src: ["assets/audio/bgm/bgm.ogg"], loop: true, volume: 0.5, preload: true }),
+    welcome: new Howl({ src: ["assets/audio/sfx/welcome.ogg"], volume: 0.7, preload: true })
+  } : null;
+  let audio = null; // { analyser } for the scope box
+  function audioGraph() {
+    if (audio || !window.Howler || !Howler.ctx || !Howler.masterGain) return audio;
+    const analyser = Howler.ctx.createAnalyser();
+    analyser.fftSize = 512;
+    Howler.masterGain.connect(analyser);
+    audio = { ctx: Howler.ctx, analyser };
+    return audio;
+  }
+  function fadeIn(h, vol) {
+    if (!h) return;
+    if (!h.playing()) { h.volume(0); h.play(); }
+    h.fade(h.volume(), vol, 1200);
+  }
+  function fadeOut(h) {
+    if (!h || !h.playing()) return;
+    h.fade(h.volume(), 0, 500);
+    h.once("fade", () => { if (!settings.music) h.pause(); });
   }
   function audioOn() {
-    if (!audio) audio = audioInit();
-    if (!audio) return;
-    audio.ctx.resume();
-    audio.master.gain.cancelScheduledValues(audio.ctx.currentTime);
-    audio.master.gain.setTargetAtTime(0.5, audio.ctx.currentTime, 0.6);
+    if (!H) return;
+    fadeIn(H.noise, 0.35);
+    fadeIn(H.bgm, 0.5);
+    audioGraph();
     const s = $("#scope"); if (s) startScope(s);
   }
-  function audioOff() {
-    if (!audio) return;
-    audio.master.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.2);
-    setTimeout(() => { if (!settings.music) audio.ctx.suspend(); }, 900);
-  }
+  function audioOff() { if (H) { fadeOut(H.noise); fadeOut(H.bgm); } }
+  function playWelcome() { if (H && settings.music) H.welcome.play(); }
   function blip(freq = 880, vol = 0.02) {
-    if (!audio || !settings.music) return;
+    if (!settings.music || !audioGraph() || audio.ctx.state !== "running") return;
     const ctx = audio.ctx, o = ctx.createOscillator(), g = ctx.createGain();
     o.type = "square"; o.frequency.value = freq;
     g.gain.setValueAtTime(vol, ctx.currentTime);
@@ -840,32 +832,91 @@
     o.connect(g); g.connect(ctx.destination);
     o.start(); o.stop(ctx.currentTime + 0.06);
   }
+  // browsers only allow sound after a first click or key press
+  const unlock = () => { if (settings.music) { audioOn(); } removeEventListener("pointerdown", unlock); removeEventListener("keydown", unlock); };
+  addEventListener("pointerdown", unlock);
+  addEventListener("keydown", unlock);
 
   /* ------------------------------------------------------------------
-     Red block cursor, snapped to the character grid (mouse only)
+     Flare: the glare drifts slowly after the mouse
+     ------------------------------------------------------------------ */
+  const flare = $("#flare");
+  const fl = { x: 0.58, y: 0.42, tx: 0.58, ty: 0.42 };
+  addEventListener("pointermove", (e) => { fl.tx = 0.35 + (e.clientX / innerWidth) * 0.3; fl.ty = 0.3 + (e.clientY / innerHeight) * 0.25; }, { passive: true });
+  (function flareLoop() {
+    if (settings.vfx && !document.hidden) {
+      fl.x += (fl.tx - fl.x) * 0.04; fl.y += (fl.ty - fl.y) * 0.04;
+      flare.style.setProperty("--fx", (fl.x * 100).toFixed(2) + "%");
+      flare.style.setProperty("--fy", (fl.y * 100).toFixed(2) + "%");
+    }
+    requestAnimationFrame(flareLoop);
+  })();
+
+  /* ------------------------------------------------------------------
+     The character grid. Everything (text, logo, portrait, cursor) snaps
+     to one grid of monospace cells, whose origin is the first character
+     of the content pane.
      ------------------------------------------------------------------ */
   const cursorEl = $("#cursor");
-  const cell = { w: 8, h: 16 };
+  const cell = { w: 8, h: 18 };
+  const grid = { x: 0, y: 0 };
   function measureCell() {
+    const fs = parseFloat(getComputedStyle(el.body).fontSize) || 14;
+    cell.h = Math.round(fs * 1.45);
+    document.documentElement.style.setProperty("--lh", cell.h + "px");
     const probe = document.createElement("span");
-    probe.textContent = "MMMMMMMMMM";
-    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:inherit;line-height:1.45";
-    document.body.appendChild(probe);
-    const r = probe.getBoundingClientRect();
-    cell.w = r.width / 10; cell.h = r.height;
+    probe.textContent = "M".repeat(40);
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:inherit";
+    el.body.appendChild(probe);
+    cell.w = probe.getBoundingClientRect().width / 40;
     probe.remove();
     cursorEl.style.width = cell.w + "px";
     cursorEl.style.height = cell.h + "px";
   }
+
+  const mod = (a, n) => ((a % n) + n) % n;
+  // nudge an element (with a transform) so its top-left lands on the grid
+  function snap(node, axis = "xy") {
+    if (!node) return;
+    node.style.translate = "none";
+    const r = node.getBoundingClientRect();
+    let dx = axis.includes("x") ? mod(grid.x - r.left, cell.w) : 0;
+    let dy = axis.includes("y") ? mod(grid.y - r.top, cell.h) : 0;
+    if (dx > cell.w / 2) dx -= cell.w;
+    if (dy > cell.h / 2) dy -= cell.h;
+    node.style.translate = `${dx.toFixed(2)}px ${dy.toFixed(2)}px`;
+  }
+
+  function sizeLogo() {
+    // one logo cell = one character cell, scaled by a whole number to fill the box
+    const box = logoImg.closest(".logo-cell");
+    const cols = LOGO_ART[0].length, rows = LOGO_ART.length;
+    const k = Math.max(1, Math.min(Math.floor((box.clientWidth - 2 * cell.w) / (cols * cell.w)), Math.floor((box.clientHeight - cell.h) / (rows * cell.h))));
+    logoImg.style.width = cols * cell.w * k + "px";
+    logoImg.style.height = rows * cell.h * k + "px";
+    logoFx && logoFx.containers.forEach((c) => c.querySelectorAll("img").forEach((i) => { i.style.width = logoImg.style.width; i.style.height = logoImg.style.height; }));
+  }
+
+  function alignGrid() {
+    if (innerWidth <= 820) return; // the stacked phone layout scrolls freely
+    const c = el.content, cs = getComputedStyle(c), r = c.getBoundingClientRect();
+    grid.x = r.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth || 0);
+    grid.y = r.top + parseFloat(cs.paddingTop);
+    sizeLogo();
+    [el.menu, el.settings, $(".logo-cell > div"), $(".side-top .loader-wrap"), $(".foot-left .ft"), $(".prompt .pl")].forEach((n) => snap(n));
+    snap($(".tagline .mq-wrap"), "y");
+    snap($(".side-title span"));
+    const pc = $("#portrait"); if (pc) snap(pc.parentElement);
+    const sc = $(".scope"); if (sc) snap(sc);
+  }
+  addEventListener("resize", () => { measureCell(); alignGrid(); });
+
   if (matchMedia("(pointer: fine)").matches) {
     el.body.classList.add("gridcursor");
-    measureCell();
-    (document.fonts ? document.fonts.ready : Promise.resolve()).then(measureCell);
-    addEventListener("resize", measureCell);
     let lastX = -1, lastY = -1;
     document.addEventListener("pointermove", (e) => {
-      const x = Math.floor(e.clientX / cell.w) * cell.w;
-      const y = Math.floor(e.clientY / cell.h) * cell.h;
+      const x = grid.x + Math.floor((e.clientX - grid.x) / cell.w) * cell.w;
+      const y = grid.y + Math.floor((e.clientY - grid.y) / cell.h) * cell.h;
       cursorEl.classList.remove("away");
       if (x === lastX && y === lastY) return;
       lastX = x; lastY = y;
@@ -921,10 +972,10 @@
   addEventListener("load", () => { pageLoaded = true; });
 
   /* ------------------------------------------------------------------
-     Boot sequence (once per session, VFX only, skippable)
+     Intro (RPST logo) + boot sequence: once per session, skippable
      ------------------------------------------------------------------ */
-  const bootEl = $("#boot"), bootText = $("#bootText");
-  let bootActive = false, bootTimer = 0;
+  const bootEl = $("#boot"), bootText = $("#bootText"), introEl = $("#intro");
+  let bootActive = false, bootTimer = 0, phase = "";
   const BOOT = [
     "LoupyOS BIOS v1.3    (c) RPST 2010-" + new Date().getFullYear(),
     "",
@@ -942,9 +993,23 @@
   function startBoot() {
     let booted = false;
     try { booted = sessionStorage.getItem("loupyos-booted"); } catch (e) {}
-    if (booted || !settings.vfx) { bootEl.classList.add("hidden"); return; }
+    if (booted || !settings.vfx) {
+      bootEl.classList.add("hidden");
+      if (settings.music) audioOn(); // plays now, or on the first click
+      return;
+    }
     try { sessionStorage.setItem("loupyos-booted", "1"); } catch (e) {}
     bootActive = true;
+    phase = "intro";
+    playWelcome();
+    bootTimer = setTimeout(startBootText, 3900); // one loop of the RPST gif
+  }
+  function startBootText() {
+    if (!bootActive) return;
+    clearTimeout(bootTimer);
+    phase = "text";
+    introEl.classList.add("gone");
+    if (settings.music) setTimeout(audioOn, 300);
     let line = 0, ch = 0, out = "";
     const tick = () => {
       if (!bootActive) return;
@@ -956,24 +1021,28 @@
     };
     tick();
   }
+  function skipBoot() { if (phase === "intro") startBootText(); else endBoot(); }
   function endBoot() {
     if (!bootActive) return;
     bootActive = false;
     clearTimeout(bootTimer);
     bootEl.classList.add("out");
     el.crt.classList.add("jolt");
-    setTimeout(() => { bootEl.classList.add("hidden"); el.crt.classList.remove("jolt"); drawLogo(true); tear(); }, 360);
+    if (settings.music) audioOn();
+    setTimeout(() => { bootEl.classList.add("hidden"); el.crt.classList.remove("jolt"); drawLogo(true); tear(); alignGrid(); }, 360);
   }
-  bootEl.addEventListener("click", endBoot);
+  bootEl.addEventListener("click", skipBoot);
 
   /* ------------------------------------------------------------------
      Start
      ------------------------------------------------------------------ */
   renderChrome();
   window.addEventListener("hashchange", onHash);
+  measureCell();
   renderLogo();
   initLogoGlitch();
   onHash();
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { measureCell(); render(false); });
   loaderStartFor(1600);
   var loaderReady = true;
   buildWarp();

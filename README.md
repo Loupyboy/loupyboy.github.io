@@ -13,6 +13,9 @@ serves the files as they are.
 | `assets/js/os.js` | The "OS": menu, routing, command line, settings, CRT effects, sound |
 | `assets/css/os.css` | Look & feel, plus the mobile layout |
 | `assets/img/portrait.png` | Portrait source, pixelated at runtime (swap in any photo) |
+| `assets/img/rpst.gif` | RPST logo shown on the intro |
+| `assets/audio/` | Placeholder sounds (generated, royalty-free): `ambience/noise.ogg`, `bgm/bgm.ogg`, `sfx/welcome.ogg`. Replace with files of the same name |
+| `assets/vendor/` | PowerGlitch (MIT) and Howler.js (MIT) |
 
 ## Editing content
 

@@ -17,10 +17,11 @@
 
   --fs: clamp(11px, 0.92vw, 15px);
   --logo-h: clamp(70px, 15vh, 190px);
-  --tag-h: 2.6em;
-  --foot-h: 3.4em;
-  --menu-w: 23em;
-  --side-w: 17em;
+  --lh: 1.45em;          /* line height; set to exact px by os.js */
+  --tag-h: calc(var(--lh) * 2);
+  --foot-h: calc(var(--lh) * 3);
+  --menu-w: 28ch;
+  --side-w: 22ch;
   --gap: 2px;
 }
 
@@ -34,7 +35,7 @@ html, body {
   font-family: var(--font);
   font-weight: 700;
   font-size: var(--fs);
-  line-height: 1.45;
+  line-height: var(--lh);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -111,13 +112,9 @@ a { color: inherit; }
   position: absolute;
   right: clamp(24px, 4vw, 70px);
   bottom: clamp(6px, 1vw, 18px);
-  font-family: var(--pixel);
-  font-weight: 400;
-  font-size: 1.35em;
   color: var(--line);
   background: var(--bg-deep);
-  padding: 0 .5em;
-  letter-spacing: .05em;
+  padding: 0 1ch;
 }
 
 /* ---------------------------------------------------------------------
@@ -125,9 +122,9 @@ a { color: inherit; }
    --------------------------------------------------------------------- */
 
 .logo-cell { grid-area: logo; }
-.logo-cell > div { position: absolute; inset: .5em .6em .4em; }
+.logo-cell > div { position: absolute; left: 1ch; top: calc(var(--lh) * .5); }
 .logo-cell > div > div { width: 100%; height: 100%; grid-template: 100% / 100%; }
-.logo-cell img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: fill; } /* stretched to the box, like the mockup */
+.logo-cell img { display: block; image-rendering: auto; } /* sized to whole character cells by os.js */
 
 .tagline {
   grid-area: tag;
@@ -139,12 +136,13 @@ a { color: inherit; }
 
 .marquee {
   display: inline-flex;
-  padding-left: 1em;
+  padding-left: 1ch;
   animation: marquee 40s linear infinite;
 }
-.marquee span { padding: 0 .9em; }
-.marquee a { color: inherit; text-decoration: none; padding: .1em .25em; }
+.marquee span { padding: 0 1ch; }
+.marquee a { color: inherit; text-decoration: none; padding: 0 1ch; }
 .marquee a:hover, .marquee a:focus-visible { background: var(--sel-bg); color: var(--sel-fg); outline: none; text-shadow: none; }
+.mq-wrap { display: flex; align-items: center; height: var(--lh); }
 .tagline:hover .marquee, .tagline:focus-within .marquee { animation-play-state: paused; }
 @keyframes marquee { to { transform: translateX(-50%); } }
 
@@ -159,7 +157,7 @@ a { color: inherit; }
    Lists with dotted leaders (menu, file listings, settings)
    --------------------------------------------------------------------- */
 
-.menu { grid-area: menu; padding: .9em .6em; overflow-y: auto; }
+.menu { grid-area: menu; padding: var(--lh) 2ch; overflow-y: auto; }
 
 ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
 
@@ -168,7 +166,9 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   width: 100%;
   align-items: baseline;
   gap: 0;
-  padding: .05em .35em;
+  padding: 0 1ch;
+  margin: 0 -1ch;
+  width: calc(100% + 2ch);
   border: 0;
   background: none;
   color: inherit;
@@ -208,14 +208,14 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
 
 .content {
   grid-area: content;
-  padding: 1.6em 2em;
+  padding: var(--lh) 3ch;
   overflow-y: auto;
   outline: none;
 }
 
 .path {
   color: var(--dim);
-  margin: 0 0 1.1em;
+  margin: 0 0 var(--lh);
   font-weight: 500;
   word-break: break-all;
 }
@@ -224,8 +224,8 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   position: relative;
   display: inline-block;
   max-width: 100%;
-  padding: .55em 1.4em;
-  margin: 0 0 1.4em;
+  padding: calc(var(--lh) * .5) 2ch;
+  margin: 0 0 var(--lh);
   white-space: pre-wrap;
 }
 .bracket::before,
@@ -233,7 +233,7 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   content: "";
   position: absolute;
   top: 0; bottom: 0;
-  width: .7em;
+  width: 1ch;
   border: 2px solid var(--line);
 }
 .bracket::before { left: 0; border-right: 0; }
@@ -246,7 +246,7 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
     "intro intro"
     "files portrait"
     "box   portrait";
-  gap: 1.2em 2em;
+  gap: var(--lh) 3ch;
   align-items: start;
 }
 .about-grid .bracket { grid-area: intro; justify-self: start; margin: 0; }
@@ -255,14 +255,14 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
 .about-grid .scope   { grid-area: box; }
 
 .portrait {
-  border: 2px solid var(--line);
-  padding: 4px;
+  outline: 2px solid var(--line);
+  outline-offset: 4px;
   background: var(--bg);
   justify-self: end;
   width: 100%;
-  max-width: 34em;
+  max-width: 60ch;
 }
-.portrait canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+.portrait canvas { display: block; image-rendering: pixelated; }
 
 .scope {
   border: 2px solid var(--line);
@@ -272,19 +272,20 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
 }
 .scope canvas { display: block; width: 100%; height: 100%; }
 
-.files { max-width: 32em; }
+.files { max-width: 40ch; }
 .files h2, .doc h2 {
   font-size: 1em;
-  margin: 0 0 .5em;
+  margin: 0;
   color: var(--dim);
   font-weight: 500;
 }
 
-.doc { max-width: 46em; }
-.doc p, .doc li { margin: 0 0 .8em; }
-.doc ol, .doc ul { padding-left: 2.2em; margin: 0 0 1em; }
-.doc ul { list-style: none; padding-left: 1.2em; }
-.doc ul li::before { content: "- "; margin-left: -1.2em; }
+.doc { max-width: 72ch; }
+.doc p, .doc li { margin: 0 0 var(--lh); }
+.doc li { margin: 0; }
+.doc ol, .doc ul { padding-left: 4ch; margin: 0 0 var(--lh); }
+.doc ul { list-style: none; padding-left: 2ch; }
+.doc ul li::before { content: "- "; margin-left: -2ch; }
 .doc ul.links li::before, .doc ul.tl li::before { content: ""; margin: 0; }
 .doc ul.links, .doc ul.tl { padding-left: 0; }
 .doc ul.links a { display: inline-block; min-width: 12ch; }
@@ -297,20 +298,20 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
 }
 .doc a:hover, .doc a:focus-visible { background: var(--accent); color: var(--text); outline: none; }
 
-.back { margin-top: 1.4em; max-width: 20em; }
+.back { margin-top: var(--lh); max-width: 30ch; }
 
 .lnk-open {
   display: inline-block;
-  margin-top: .4em;
-  padding: .2em .8em;
+  margin-top: 0;
+  padding: 0 1ch;
   border: 2px solid var(--line);
   text-decoration: none !important;
   color: var(--text) !important;
 }
 .lnk-open:hover, .lnk-open:focus-visible { background: var(--sel-bg) !important; color: var(--sel-fg) !important; }
 
-.quote { margin: 0 0 1.4em; padding-left: 1em; border-left: 2px solid var(--line); }
-.quote blockquote { margin: 0 0 .3em; }
+.quote { margin: 0 0 var(--lh); padding-left: 2ch; border-left: 2px solid var(--line); }
+.quote blockquote { margin: 0; }
 .quote figcaption { color: var(--dim); }
 
 /* console view */
@@ -331,11 +332,13 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
    Settings
    --------------------------------------------------------------------- */
 
-.settings { padding: .9em .9em; overflow-y: auto; }
+.settings { padding: var(--lh) 2ch; overflow-y: auto; }
 .setting {
   display: block;
   width: 100%;
-  padding: .05em .3em;
+  padding: 0 1ch;
+  margin: 0 -1ch;
+  width: calc(100% + 2ch);
   border: 0;
   background: none;
   color: inherit;
@@ -354,17 +357,16 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: .3em;
+  gap: 0;
   overflow: hidden;
 }
 .loader {
   margin: 0;
   font: inherit;
-  font-size: clamp(11px, 1.7vh, 17px);
-  line-height: 1.05;
+  line-height: var(--lh);
   white-space: pre;
 }
-.loader-status { font-size: .9em; white-space: pre; }
+.loader-status { white-space: pre; }
 .loader.ok { color: var(--text); }
 
 /* ---------------------------------------------------------------------
@@ -376,12 +378,8 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 0 .7em;
-  font-family: var(--pixel);
-  font-weight: 400;
-  font-size: 1.2em;
-  line-height: 1.05;
-  letter-spacing: .04em;
+  padding: 0 2ch;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -390,10 +388,11 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   grid-area: prompt;
   display: flex;
   align-items: center;
-  padding: 0 .7em;
+  padding: 0 2ch;
   margin: 0;
-  gap: .3em;
+  gap: 1ch;
 }
+.prompt .pl { display: flex; align-items: center; gap: 1ch; width: 100%; min-width: 0; }
 .prompt-sign { cursor: text; }
 #cmd {
   flex: 1;
@@ -405,7 +404,8 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   text-transform: uppercase;
   caret-color: var(--text);
   outline: none;
-  padding: .3em 0;
+  padding: 0;
+  height: var(--lh);
 }
 #cmd::placeholder { color: var(--text); opacity: 1; animation: blink 1.06s steps(1) infinite; }
 #cmd:focus::placeholder { opacity: 0; animation: none; }
@@ -415,7 +415,6 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: .9em;
 }
 
 @keyframes blink { 50% { opacity: 0; } }
@@ -433,21 +432,46 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
    VFX (CRT effects) — toggled by body.vfx
    --------------------------------------------------------------------- */
 
-.noise, .scanlines, .glow {
+.static, .scanlines, .glow, .flare {
   position: absolute;
   inset: 0;
   pointer-events: none;
   display: none;
 }
 
-.vfx .noise, .vfx .scanlines, .vfx .glow { display: block; }
+.vfx .static, .vfx .scanlines, .vfx .glow, .vfx .flare { display: block; }
 
-.vfx .noise {
-  width: 100%;
-  height: 100%;
-  opacity: .045;
-  mix-blend-mode: screen;
+/* two tiled static textures that jump a few pixels in steps:
+   sits over the UI and under the scanlines */
+.vfx .static::before,
+.vfx .static::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("../img/ui/static1.png");
+  animation: static 2s steps(4) infinite;
 }
+.vfx .static::after {
+  background: url("../img/ui/static2.png");
+  animation-duration: .8s;
+}
+.vfx .static { box-shadow: inset 0 0 10em rgba(0, 0, 0, .4); }
+@keyframes static { to { background-position: 0 4px; } }
+
+/* Superhot-style glare: a hot spot and a long horizontal streak that
+   drift after the mouse (positions set by os.js) */
+.vfx .flare {
+  --fx: 58%;
+  --fy: 42%;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(circle at var(--fx) var(--fy), rgba(255, 255, 255, .13), rgba(255, 255, 255, .04) 18%, transparent 40%),
+    radial-gradient(ellipse 70% 3% at var(--fx) var(--fy), rgba(255, 255, 255, .16), transparent 70%),
+    radial-gradient(ellipse 35% 1% at var(--fx) var(--fy), rgba(255, 240, 240, .25), transparent 70%),
+    linear-gradient(115deg, transparent 20%, rgba(255, 255, 255, .03) 32%, transparent 44%);
+  animation: flarepulse 5s ease-in-out infinite;
+}
+@keyframes flarepulse { 0%, 100% { opacity: 1; } 50% { opacity: .75; } 52% { opacity: .95; } }
 
 .vfx .scanlines {
   background: repeating-linear-gradient(
@@ -494,7 +518,7 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
     drop-shadow(1px 0 0 rgba(40, 150, 255, .55));
 }
 
-.vfx .os { text-shadow: 0 0 6px rgba(255, 255, 255, .35); }
+.vfx .os { text-shadow: 0 0 6px rgba(255, 255, 255, .35), 0 0 16px rgba(255, 255, 255, .15); }
 
 @keyframes flicker {
   0%, 100% { opacity: 1; }
@@ -572,6 +596,19 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   text-shadow: 0 0 6px rgba(255, 255, 255, .35);
 }
 .boot.hidden { display: none; }
+.intro {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--lh);
+  background: var(--bg-deep);
+}
+.intro-logo { width: min(640px, 80vw); height: auto; image-rendering: pixelated; filter: drop-shadow(0 0 12px rgba(255, 40, 40, .35)); }
+.intro-hint { color: var(--dim); animation: blink 1.2s steps(1) infinite; margin: 0; }
+.intro.gone { display: none; }
 .boot.out { animation: bootout .35s steps(4) forwards; }
 @keyframes bootout {
   0% { opacity: 1; transform: none; }
@@ -618,7 +655,7 @@ ul.list, #menu, #settings { list-style: none; margin: 0; padding: 0; }
   }
   .about-grid .scope { display: none; }
   .portrait { justify-self: stretch; max-width: none; }
-  .noise, .scanlines, .glow { position: fixed; }
+  .static, .scanlines, .glow, .flare { position: fixed; }
   .vfx .frame { animation: none; }
 }
 

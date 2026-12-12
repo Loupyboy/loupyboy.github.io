@@ -809,7 +809,7 @@
         g.fillRect(c * cw, r * ch + ch - dpr, cw, dpr);
       }
     };
-    g.fillStyle = "#0d0c11"; g.fillRect(0, 0, cv.width, cv.height);
+    g.fillStyle = "#08070b"; g.fillRect(0, 0, cv.width, cv.height);
     if (!animate) { for (let r = 0; r < rows; r++) paintRow(r); return; }
     let r = 0;
     const tok = state.typeToken;
@@ -842,7 +842,7 @@
       g.strokeStyle = "rgba(217,216,224,.18)";
       g.lineWidth = 1;
       for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, (H * i) / 4); g.lineTo(W, (H * i) / 4); g.stroke(); }
-      g.strokeStyle = "#f2f1f6";
+      g.strokeStyle = "#ffffff";
       g.lineWidth = 2 * dpr;
       if (settings.vfx) { g.shadowColor = "rgba(255,255,255,.6)"; g.shadowBlur = 6 * dpr; }
       g.beginPath();

@@ -13,7 +13,7 @@ serves the files as they are.
 | `index.html` | Page skeleton (frame, panels, prompt) |
 | `assets/js/fs.js` | **All the content.** A virtual file system: every DIR/TXT/LNK is a page |
 | `assets/js/os.js` | The "OS": menu, routing, command line, settings, CRT effects, sound |
-| `assets/js/gpu.js` | GPU renderer: draws the page to a canvas and runs every CRT effect in one shader (WebGPU, WebGL2 fallback). Toggle with Settings > GPU; `?gpu=webgl` forces WebGL2 |
+| `assets/js/gpu.js` | GPU renderer: draws the page to a canvas and runs every CRT effect (including the cursor, skull and screen tearing) in one shader at 30 fps (WebGPU, WebGL2 fallback). Toggle with Settings > GPU; `?gpu=webgl` forces WebGL2 |
 | `assets/css/os.css` | Look & feel, plus the mobile layout |
 | `assets/img/portrait.png` | Portrait source, pixelated at runtime (swap in any photo) |
 | `assets/img/rpst.gif` | RPST logo shown on the intro |

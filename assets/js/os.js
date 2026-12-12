@@ -22,8 +22,9 @@
     music: saved.music !== undefined ? saved.music : true, // starts after the first click/key if the browser blocks autoplay
     noise: saved.noise !== undefined ? saved.noise : true,
     // individual effects (all under the VFX master switch)
-    fx: Object.assign({ skull: true, curve: true, tear: true, glitch: true, bloom: true, hbloom: true, flare: true, static: true, scan: true, chroma: true, flicker: true, vignette: true }, saved.fx || {})
+    fx: Object.assign({ skull: true, curve: true, glitch: true, bloom: true, hbloom: true, flare: true, static: true, scan: true, chroma: true, flicker: true, vignette: true }, saved.fx || {})
   };
+  delete settings.fx.tear; // screen tearing was removed (too heavy)
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify({ lang: settings.lang, vfx: settings.vfx, music: settings.music, noise: settings.noise, fx: settings.fx })); } catch (e) {}
   }
@@ -43,7 +44,7 @@
     noise: { en: "Noise", fr: "Bruit" },
     autoNote: { en: "off to keep it smooth", fr: "coupé pour rester fluide" },
     fxNames: {
-      skull: { en: "Skull", fr: "Crâne" }, curve: { en: "Curve", fr: "Courbure" }, tear: { en: "Tearing", fr: "Déchirure" }, glitch: { en: "Glitch", fr: "Glitch" },
+      skull: { en: "Skull", fr: "Crâne" }, curve: { en: "Curve", fr: "Courbure" }, glitch: { en: "Glitch", fr: "Glitch" },
       bloom: { en: "Bloom", fr: "Bloom" }, hbloom: { en: "H-Bloom", fr: "Bloom H" }, flare: { en: "Flare", fr: "Reflet" },
       static: { en: "Static", fr: "Statique" }, scan: { en: "Scanlines", fr: "Balayage" }, chroma: { en: "Chroma", fr: "Chroma" },
       flicker: { en: "Flicker", fr: "Scintill." }, vignette: { en: "Vignette", fr: "Vignette" }
@@ -603,8 +604,7 @@
 
   /* ------------------------------------------------------------------
      Glitches: PowerGlitch (github.com/7PH/powerglitch) slices the logo
-     and page titles; the SVG filter in index.html tears and curves the
-     whole screen.
+     and page titles; the SVG filter on the frame curves the whole screen.
      ------------------------------------------------------------------ */
   const PG = window.PowerGlitch;
   function glitchOnce(target, strong) {
@@ -636,7 +636,7 @@
     if (glitch && logoFx && fxOn("glitch")) logoFx.startGlitch();
   }
 
-  // --- CRT filter chain (SVG, Chromium/Firefox desktop): tearing, curve, bloom, horizontal bloom ---
+  // --- CRT filter chain (SVG, Chromium/Firefox desktop): bloom, horizontal bloom, then curve ---
   const warp = { filter: $("#crtFilter"), frame: $(".frame") };
   const isSafari = /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
   const svgOK = () => !isSafari && !!warp.filter && innerWidth > 820;
@@ -689,24 +689,11 @@
     b.toggle("vfx", settings.vfx);
     Object.keys(settings.fx).forEach((k) => b.toggle("fx-" + k, fxOn(k)));
     const W = warp.frame.offsetWidth, H = warp.frame.offsetHeight;
-    const useSvg = settings.vfx && svgOK() && W && H && (fxOn("curve") || fxOn("tear") || fxOn("bloom") || fxOn("hbloom"));
+    const useSvg = settings.vfx && svgOK() && W && H && (fxOn("curve") || fxOn("bloom") || fxOn("hbloom"));
     b.toggle("warp", !!useSvg);
     const parts = [];
     if (useSvg) {
       let src = "SourceGraphic", p = "";
-      if (fxOn("tear")) {
-        p += `<feFlood flood-color="rgb(128,128,128)" result="neutral"/>
-<feFlood id="tearBand" flood-color="rgb(255,128,128)" x="0" y="-200" width="${W}" height="0" result="band"/>
-<feMerge result="tearMap"><feMergeNode in="neutral"/><feMergeNode in="band"/></feMerge>
-<feDisplacementMap id="tearDisp" in="${src}" in2="tearMap" scale="0" xChannelSelector="R" yChannelSelector="G" result="torn"/>`;
-        src = "torn";
-      }
-      if (fxOn("curve")) {
-        const m = warpMap(W, H);
-        p += `<feImage href="${m.href}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" result="warpMap"/>
-<feDisplacementMap in="${src}" in2="warpMap" scale="${m.scale}" xChannelSelector="R" yChannelSelector="G" result="curved"/>`;
-        src = "curved";
-      }
       // only the bright parts (text, lines, highlights) glow: threshold, blur, then screen on top
       const bright = (inp, out) => `<feComponentTransfer in="${inp}" result="${out}"><feFuncR type="linear" slope="2.2" intercept="-1.1"/><feFuncG type="linear" slope="2.2" intercept="-1.1"/><feFuncB type="linear" slope="2.2" intercept="-1.1"/></feComponentTransfer>`;
       const gain = (inp, out, k) => `<feComponentTransfer in="${inp}" result="${out}"><feFuncR type="linear" slope="${k}"/><feFuncG type="linear" slope="${k}"/><feFuncB type="linear" slope="${k}"/></feComponentTransfer>`;
@@ -717,43 +704,34 @@
       }
       if (fxOn("hbloom")) {
         p += `<feGaussianBlur in="hi" stdDeviation="60 1" result="h1"/>${gain("h1", "h2", 0.9)}<feBlend in="${src}" in2="h2" mode="screen" result="hbloomed"/>`;
+        src = "hbloomed";
       }
+      // the curve goes last: one displacement pass bends the page and its glow together
+      if (fxOn("curve")) {
+        const m = warpMap(W, H);
+        p += `<feImage href="${m.href}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" result="warpMap"/>
+<feDisplacementMap in="${src}" in2="warpMap" scale="${m.scale}" xChannelSelector="R" yChannelSelector="G" result="curved"/>`;
+        src = "curved";
+      }
+
       warp.filter.setAttribute("x", 0); warp.filter.setAttribute("y", 0);
       warp.filter.setAttribute("width", W); warp.filter.setAttribute("height", H);
       warp.filter.innerHTML = p;
-      warp.band = $("#tearBand"); warp.tear = $("#tearDisp");
       parts.push("url(#crtFilter)");
     } else {
-      warp.band = warp.tear = null;
       if (fxOn("bloom")) parts.push("drop-shadow(0 0 5px rgba(255,255,255,.35))"); // cheap fallback
     }
-    if (fxOn("chroma")) parts.push("drop-shadow(-1px 0 0 rgba(255,40,70,.55))", "drop-shadow(1px 0 0 rgba(40,150,255,.55))");
     warp.frame.style.filter = parts.length ? parts.join(" ") : "none";
   }
   const buildWarp = buildFx;
   new ResizeObserver(() => buildFx()).observe(warp.frame);
 
-  function tear() {
-    if (!fxOn("tear") || !warp.tear || document.hidden) return;
-    const H = warp.frame.offsetHeight;
-    let steps = 2 + ((Math.random() * 4) | 0);
-    (function step() {
-      if (!warp.tear) return;
-      if (steps-- <= 0) { warp.tear.setAttribute("scale", 0); return; }
-      warp.band.setAttribute("y", Math.random() * H);
-      warp.band.setAttribute("height", 3 + Math.random() * 40);
-      warp.tear.setAttribute("scale", (Math.random() < 0.5 ? -1 : 1) * (12 + Math.random() * 46));
-      setTimeout(step, 35 + Math.random() * 60);
-    })();
-  }
-
   function scheduleGlitch() {
     setTimeout(() => {
       if (settings.vfx && !document.hidden) {
         const roll = Math.random();
-        if (roll < 0.45) drawLogo(true);
-        else if (roll < 0.8) tear();
-        else { drawLogo(true); tear(); if (fxOn("glitch")) { el.crt.classList.add("jolt"); setTimeout(() => el.crt.classList.remove("jolt"), 200); } }
+        if (roll < 0.8) drawLogo(true);
+        else { drawLogo(true); if (fxOn("glitch")) { el.crt.classList.add("jolt"); setTimeout(() => el.crt.classList.remove("jolt"), 200); } }
       }
       scheduleGlitch();
     }, 2200 + Math.random() * 5000);
@@ -1076,7 +1054,7 @@
     if (window.LoupySkull && fxOn("skull")) {
       const sk = $("#skull"), r = el.content.getBoundingClientRect();
       Object.assign(sk.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
-      LoupySkull.flash(ms + 250);
+      LoupySkull.flash(Math.min(ms * 0.6, 380)); // short, sharp flash
     }
     loaderStart = performance.now();
     loaderEnd = loaderStart + ms;
@@ -1158,7 +1136,7 @@
     bootEl.classList.add("out");
     el.crt.classList.add("jolt");
     audioOn();
-    setTimeout(() => { bootEl.classList.add("hidden"); el.crt.classList.remove("jolt"); drawLogo(true); tear(); alignGrid(); }, 360);
+    setTimeout(() => { bootEl.classList.add("hidden"); el.crt.classList.remove("jolt"); drawLogo(true); alignGrid(); }, 360);
   }
   bootEl.addEventListener("click", skipBoot);
 
@@ -1170,7 +1148,7 @@
   var autoOff = new Set();
   var autoGuard = { userOn: new Set() };
   (function () {
-    const HEAVY = ["hbloom", "bloom", "curve", "tear"];
+    const HEAVY = ["hbloom", "bloom", "curve"];
     let frames = 0, start = 0, slow = 0;
     function tick(t) {
       if (!start) start = t;

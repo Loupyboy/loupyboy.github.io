@@ -106,11 +106,12 @@
     g.clearRect(0, 0, W, H);
     if (now > until) { cv.style.opacity = 0; raf = 0; return; }
     // hard on/off flashing with a little jitter
-    const phase = Math.floor((now - t0) / 70);
+    const phase = Math.floor((now - t0) / 45);
     const on = reduce ? true : phase % 3 !== 2;
     cv.style.opacity = on ? 1 : 0.15;
     const t = (now - t0) / 1000;
-    const ry = 0.5 + t * 2.4, rx = -0.12 + Math.sin(t * 2) * 0.08;
+    // starts facing the viewer, then turns
+    const ry = t * 3, rx = -0.08 + Math.sin(t * 3) * 0.06;
     const cy = Math.cos(ry), sy = Math.sin(ry), cx = Math.cos(rx), sx = Math.sin(rx);
     const S = Math.min(W, H) * 0.36, ox = W / 2 + (Math.random() - 0.5) * 6 * dpr, oy = H / 2 + S * 0.05;
     const P = V.map(([x, y, z]) => {

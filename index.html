@@ -73,15 +73,9 @@
   <div class="cursor-block" id="cursor" aria-hidden="true"></div>
 </div>
 
-<!-- CRT curvature + screen tearing, applied to the frame by os.js -->
+<!-- CRT bloom + curvature, built and applied to the frame by os.js -->
 <svg class="fx-defs" width="0" height="0" aria-hidden="true" focusable="false">
   <filter id="crtFilter" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB" x="0" y="0" width="100" height="100">
-    <feFlood flood-color="rgb(128,128,128)" result="neutral" />
-    <feFlood id="tearBand" flood-color="rgb(255,128,128)" x="0" y="-200" width="100" height="0" result="band" />
-    <feMerge result="tearMap"><feMergeNode in="neutral" /><feMergeNode in="band" /></feMerge>
-    <feDisplacementMap id="tearDisp" in="SourceGraphic" in2="tearMap" scale="0" xChannelSelector="R" yChannelSelector="G" result="torn" />
-    <feImage id="warpMap" x="0" y="0" width="100" height="100" preserveAspectRatio="none" result="warp" />
-    <feDisplacementMap id="warpDisp" in="torn" in2="warp" scale="0" xChannelSelector="R" yChannelSelector="G" />
   </filter>
 </svg>
 

@@ -328,10 +328,8 @@
     const gh = glow.height / 2;
     gg.setTransform(1, 0, 0, 1, 0, 0);
     gg.imageSmoothingQuality = "high";
-    gg.filter = "blur(2px)"; // = the SVG bloom's 4px blur at half size
-    gg.clearRect(0, 0, glow.width, glow.height);
-    gg.drawImage(hi, 0, 0, glow.width, gh);
     gg.filter = "none";
+    gg.clearRect(0, 0, glow.width, glow.height);
     gg.save(); gg.beginPath(); gg.rect(0, gh, glow.width, gh); gg.clip();
     gg.drawImage(hi, 0, gh, glow.width / 8, gh); // squeezed 8x sideways: smooth when stretched back
     gg.restore();
@@ -360,15 +358,15 @@
   // Screen tearing follows the user's "WebGPU UI signal glitch" kit.
   const GLSL_FS = `#version 300 es
 precision highp float;
-uniform sampler2D uPage, uGlow, uSkull, uSt1, uSt2;
-uniform float u[40];
+uniform sampler2D uPage, uGlow, uSkull, uSt1, uSt2, uBloom;
+uniform float u[44];
 out vec4 o;
 const vec3 ACCENT = vec3(0.886, 0.282, 0.239);
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 // nearest texel, like the SVG displacement: keeps the text as crisp as the CSS version
 vec3 pageAt(vec2 p) { vec2 px = vec2(u[0], u[1]) * u[2]; return texture(uPage, (floor(p * u[2]) + 0.5) / px).rgb; }
-vec3 glowAt(vec2 p) { return texture(uGlow, p / vec2(u[0], u[1]) * vec2(1.0, 0.5)).rgb; }
+vec3 bloomAt(vec2 p) { return texture(uBloom, p / vec2(u[0], u[1])).rgb; }
 vec3 hglowAt(vec2 p) { return texture(uGlow, p / vec2(u[0], u[1]) * vec2(0.125, 0.5) + vec2(0.0, 0.5)).rgb; }
 vec3 screenB(vec3 a, vec3 b) { return 1.0 - (1.0 - a) * (1.0 - clamp(b, 0.0, 1.0)); }
 void main() {
@@ -417,7 +415,14 @@ void main() {
     if (dist <= 0.0) col = screenB(col, ACCENT);
     else if (dist < 8.0) { float k = 1.0 - dist / 8.0; col = screenB(col, ACCENT * 0.7 * k * k); }
   }
-  if (u[9] > 0.5) col = screenB(col, glowAt(s) * 0.75);
+  if (u[9] > 0.5) {
+    // AnalogBloom composite (VCR + LED): glow through an RGB subpixel grille,
+    // warm halation and a horizontal chroma bleed
+    vec3 glow = bloomAt(s);
+    vec3 grille = vec3(0.72); grille[int(mod(floor(p.x * u[2]), 3.0))] = 1.0;
+    vec3 chroma = (vec3(pageAt(s - vec2(u[38], 0.0)).r, base.g, pageAt(s + vec2(u[38], 0.0)).b) - base) * 0.35;
+    col = col + glow * mix(vec3(1.0), grille, u[40]) * u[37] + glow * vec3(1.0, 0.72, 0.48) * u[39] + chroma;
+  }
   if (u[10] > 0.5) {
     vec3 hb = vec3(0.0); float wsum = 0.0;
     for (int i = -10; i <= 10; i++) { float w = exp(-float(i * i) / 50.0); hb += hglowAt(s + vec2(float(i) * 12.0, 0.0)) * w; wsum += w; }
@@ -459,11 +464,66 @@ void main() {
   o = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
 
+  // AnalogBloom passes (the user's design): soft-knee bright pass, then a
+  // 9-tap Gaussian across and down, at half size. They only run when the
+  // page texture changes, not every frame.
+  const BLOOM_GLSL = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc;
+uniform vec4 uP; // size.xy of the target, threshold, knee
+uniform int uMode;
+out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uP.xy;
+  vec2 tx = 1.0 / vec2(textureSize(uSrc, 0));
+  if (uMode == 0) {
+    vec3 c = texture(uSrc, uv).rgb;
+    float b = max(c.r, max(c.g, c.b)), k = max(uP.w, 0.0001);
+    float soft = clamp(b - uP.z + k, 0.0, 2.0 * k);
+    float contrib = max(b - uP.z, 0.0) + soft * soft / (4.0 * k);
+    o = vec4(c * contrib / max(b, 0.0001), 1.0);
+    return;
+  }
+  vec2 d = uMode == 1 ? vec2(tx.x, 0.0) : vec2(0.0, tx.y);
+  vec3 r = texture(uSrc, uv).rgb * 0.227027;
+  r += (texture(uSrc, uv + d * 1.384615).rgb + texture(uSrc, uv - d * 1.384615).rgb) * 0.316216;
+  r += (texture(uSrc, uv + d * 3.230769).rgb + texture(uSrc, uv - d * 3.230769).rgb) * 0.070270;
+  o = vec4(r, 1.0);
+}`;
+
+  const BLOOM_WGSL = `
+struct P { v: vec4f };
+@group(0) @binding(0) var<uniform> params: P;
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var src: texture_2d<f32>;
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  var o: VO; o.pos = vec4f(p, 0.0, 1.0); o.uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); return o;
+}
+fn S(uv: vec2f) -> vec3f { return textureSample(src, samp, uv).rgb; }
+@fragment fn extract_fs(i: VO) -> @location(0) vec4f {
+  let c = S(i.uv);
+  let b = max(c.r, max(c.g, c.b)); let k = max(params.v.w, 0.0001);
+  let soft = clamp(b - params.v.z + k, 0.0, 2.0 * k);
+  let contrib = max(b - params.v.z, 0.0) + soft * soft / (4.0 * k);
+  return vec4f(c * contrib / max(b, 0.0001), 1.0);
+}
+fn blur(uv: vec2f, d: vec2f) -> vec4f {
+  _ = params.v; // keeps binding 0 in the auto layout, so every pass shares one bind group shape
+  var r = S(uv) * 0.227027;
+  r += (S(uv + d * 1.384615) + S(uv - d * 1.384615)) * 0.316216;
+  r += (S(uv + d * 3.230769) + S(uv - d * 3.230769)) * 0.070270;
+  return vec4f(r, 1.0);
+}
+@fragment fn blur_h_fs(i: VO) -> @location(0) vec4f { return blur(i.uv, vec2f(1.0 / f32(textureDimensions(src).x), 0.0)); }
+@fragment fn blur_v_fs(i: VO) -> @location(0) vec4f { return blur(i.uv, vec2f(0.0, 1.0 / f32(textureDimensions(src).y))); }`;
+
   const GLSL_VS = `#version 300 es
 void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
 
   const WGSL = `
-struct U { v: array<vec4f, 10> };
+struct U { v: array<vec4f, 11> };
 @group(0) @binding(0) var<uniform> uu: U;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var tPage: texture_2d<f32>;
@@ -472,12 +532,13 @@ struct U { v: array<vec4f, 10> };
 @group(0) @binding(5) var sampRep: sampler;
 @group(0) @binding(6) var tSt1: texture_2d<f32>;
 @group(0) @binding(7) var tSt2: texture_2d<f32>;
+@group(0) @binding(8) var tBloom: texture_2d<f32>;
 const ACCENT = vec3f(0.886, 0.282, 0.239);
 fn u(i: u32) -> f32 { return uu.v[i / 4u][i % 4u]; }
 fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453); }
 fn hash21(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
 fn pageAt(p: vec2f) -> vec3f { let px = vec2f(u(0u), u(1u)) * u(2u); return textureSampleLevel(tPage, samp, (floor(p * u(2u)) + 0.5) / px, 0.0).rgb; }
-fn glowAt(p: vec2f) -> vec3f { return textureSampleLevel(tGlow, samp, p / vec2f(u(0u), u(1u)) * vec2f(1.0, 0.5), 0.0).rgb; }
+fn bloomAt(p: vec2f) -> vec3f { return textureSampleLevel(tBloom, samp, p / vec2f(u(0u), u(1u)), 0.0).rgb; }
 fn hglowAt(p: vec2f) -> vec3f { return textureSampleLevel(tGlow, samp, p / vec2f(u(0u), u(1u)) * vec2f(0.125, 0.5) + vec2f(0.0, 0.5), 0.0).rgb; }
 fn screenB(a: vec3f, b: vec3f) -> vec3f { return 1.0 - (1.0 - a) * (1.0 - clamp(b, vec3f(0.0), vec3f(1.0))); }
 fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
@@ -531,7 +592,14 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
     if (dist <= 0.0) { col = screenB(col, ACCENT); }
     else if (dist < 8.0) { let k = 1.0 - dist / 8.0; col = screenB(col, ACCENT * 0.7 * k * k); }
   }
-  if (u(9u) > 0.5) { col = screenB(col, glowAt(s) * 0.75); }
+  if (u(9u) > 0.5) {
+    let glow = bloomAt(s);
+    let ch = u32(fmod(floor(p.x * u(2u)), 3.0));
+    var grille = vec3f(0.72, 0.72, 1.0);
+    if (ch == 0u) { grille = vec3f(1.0, 0.72, 0.72); } else if (ch == 1u) { grille = vec3f(0.72, 1.0, 0.72); }
+    let chroma = (vec3f(pageAt(s - vec2f(u(38u), 0.0)).r, base.g, pageAt(s + vec2f(u(38u), 0.0)).b) - base) * 0.35;
+    col = col + glow * mix(vec3f(1.0), grille, u(40u)) * u(37u) + glow * vec3f(1.0, 0.72, 0.48) * u(39u) + chroma;
+  }
   if (u(10u) > 0.5) {
     var hb = vec3f(0.0); var wsum = 0.0;
     for (var i = -10; i <= 10; i++) { let w = exp(-f32(i * i) / 50.0); hb += hglowAt(s + vec2f(f32(i) * 12.0, 0.0)) * w; wsum += w; }
@@ -592,25 +660,47 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
     ctx.configure({ device, format, alphaMode: "opaque" });
     const mod = device.createShaderModule({ code: WGSL });
     const pipe = device.createRenderPipeline({ layout: "auto", vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: [{ format }] }, primitive: { topology: "triangle-list" } });
-    const ubuf = device.createBuffer({ size: 40 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const ubuf = device.createBuffer({ size: 44 * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    // AnalogBloom passes
+    const bmod = device.createShaderModule({ code: BLOOM_WGSL });
+    const bpipe = {};
+    for (const e of ["extract_fs", "blur_h_fs", "blur_v_fs"]) bpipe[e] = device.createRenderPipeline({ layout: "auto", vertex: { module: bmod, entryPoint: "vs" }, fragment: { module: bmod, entryPoint: e, targets: [{ format: "rgba8unorm" }] }, primitive: { topology: "triangle-list" } });
+    const bbuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    let bA = null, bB = null;
     const samp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
     const sampRep = device.createSampler({ magFilter: "nearest", minFilter: "nearest", addressModeU: "repeat", addressModeV: "repeat" });
     const tex = (w, h) => device.createTexture({ size: [Math.max(1, w), Math.max(1, h)], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
     let tp = tex(1, 1), tg = tex(1, 1), tsk = tex(1, 1), ts1 = tex(1, 1), ts2 = tex(1, 1), bind = null;
+    bA = tex(1, 1); bB = tex(1, 1);
+    const bloomPasses = () => {
+      device.queue.writeBuffer(bbuf, 0, new Float32Array([bA.width, bA.height, BLOOM.threshold, BLOOM.knee]));
+      const enc = device.createCommandEncoder();
+      const pass = (entry, src, dst) => {
+        const bg = device.createBindGroup({ layout: bpipe[entry].getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: bbuf } }, { binding: 1, resource: samp }, { binding: 2, resource: src.createView() }] });
+        const p = enc.beginRenderPass({ colorAttachments: [{ view: dst.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+        p.setPipeline(bpipe[entry]); p.setBindGroup(0, bg); p.draw(3); p.end();
+      };
+      pass("extract_fs", tp, bA); pass("blur_h_fs", bA, bB); pass("blur_v_fs", bB, bA);
+      device.queue.submit([enc.finish()]);
+    };
     const rebind = () => {
       bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
         { binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: samp },
         { binding: 2, resource: tp.createView() }, { binding: 3, resource: tg.createView() }, { binding: 4, resource: tsk.createView() },
-        { binding: 5, resource: sampRep }, { binding: 6, resource: ts1.createView() }, { binding: 7, resource: ts2.createView() }] });
+        { binding: 5, resource: sampRep }, { binding: 6, resource: ts1.createView() }, { binding: 7, resource: ts2.createView() }, { binding: 8, resource: bA.createView() }] });
     };
     const copy = (src, t) => device.queue.copyExternalImageToTexture({ source: src }, { texture: t }, [src.width || src.naturalWidth, src.height || src.naturalHeight]);
-    const data = new Float32Array(40);
+    const data = new Float32Array(44);
     return {
       kind: "WebGPU",
       adapter, device, // keep references so the GPU instance is never collected
       get lost() { return lost; },
-      resize(pw, ph, gw, gh) { tp.destroy(); tg.destroy(); tp = tex(pw, ph); tg = tex(gw, gh); rebind(); },
-      upload(a, b) { copy(a, tp); copy(b, tg); },
+      resize(pw, ph, gw, gh) {
+        tp.destroy(); tg.destroy(); bA.destroy(); bB.destroy();
+        tp = tex(pw, ph); tg = tex(gw, gh); bA = tex(pw >> 1, ph >> 1); bB = tex(pw >> 1, ph >> 1);
+        rebind();
+      },
+      upload(a, b) { copy(a, tp); copy(b, tg); bloomPasses(); },
       skull(c) {
         if (tsk.width !== c.width || tsk.height !== c.height) { tsk.destroy(); tsk = tex(c.width, c.height); rebind(); }
         copy(c, tsk);
@@ -647,14 +737,47 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
       gl.uniform1i(gl.getUniformLocation(prog, name), unit);
       return t;
     };
-    const T = [mk(0, "uPage"), mk(1, "uGlow"), mk(2, "uSkull"), mk(3, "uSt1", true), mk(4, "uSt2", true)];
+    const T = [mk(0, "uPage"), mk(1, "uGlow"), mk(2, "uSkull"), mk(3, "uSt1", true), mk(4, "uSt2", true), mk(5, "uBloom"), mk(6, "uBloom")];
+    // AnalogBloom passes render into two half-size textures (T[5] ends up with the result)
+    const bprog = gl.createProgram();
+    gl.attachShader(bprog, sh(gl.VERTEX_SHADER, GLSL_VS));
+    gl.attachShader(bprog, sh(gl.FRAGMENT_SHADER, BLOOM_GLSL));
+    gl.linkProgram(bprog);
+    if (!gl.getProgramParameter(bprog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(bprog));
+    const bl = { src: gl.getUniformLocation(bprog, "uSrc"), p: gl.getUniformLocation(bprog, "uP"), mode: gl.getUniformLocation(bprog, "uMode") };
+    const fbA = gl.createFramebuffer(), fbB = gl.createFramebuffer();
+    let bw = 1, bh = 1;
+    const sizeBloom = (w, h) => {
+      bw = Math.max(1, w >> 1); bh = Math.max(1, h >> 1);
+      [[5, fbA], [6, fbB]].forEach(([u, fb]) => {
+        gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, T[u]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, bw, bh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T[u], 0);
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    };
+    const bloomPasses = () => {
+      gl.useProgram(bprog);
+      gl.viewport(0, 0, bw, bh);
+      gl.uniform4f(bl.p, bw, bh, BLOOM.threshold, BLOOM.knee);
+      [[0, 0, fbA], [1, 5, fbB], [2, 6, fbA]].forEach(([mode, srcUnit, fb]) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.uniform1i(bl.src, srcUnit); gl.uniform1i(bl.mode, mode);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.useProgram(prog);
+    };
     const put = (unit, src) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, T[unit]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); };
+    gl.useProgram(prog);
+    gl.uniform1i(gl.getUniformLocation(prog, "uBloom"), 5);
     const loc = gl.getUniformLocation(prog, "u");
     gl.bindVertexArray(gl.createVertexArray());
     return {
       kind: "WebGL2",
-      resize() { gl.viewport(0, 0, cv.width, cv.height); },
-      upload(a, b) { put(0, a); put(1, b); },
+      resize(pw, ph) { gl.viewport(0, 0, cv.width, cv.height); sizeBloom(pw, ph); },
+      upload(a, b) { put(0, a); put(1, b); bloomPasses(); },
       skull(c) { put(2, c); },
       statics(a, b) { put(3, a); put(4, b); },
       draw(u) { gl.viewport(0, 0, cv.width, cv.height); gl.uniform1fv(loc, u); gl.drawArrays(gl.TRIANGLES, 0, 3); }
@@ -664,7 +787,9 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
   /* ------------------------------------------------------------------
      4. Loop
      ------------------------------------------------------------------ */
-  const U = new Float32Array(40);
+  const U = new Float32Array(44);
+  // AnalogBloom settings (the user's suggested defaults)
+  const BLOOM = { threshold: 0.65, knee: 0.25, strength: 0.8, chromaBleed: 1.5, halation: 0.2, grille: 0.08 };
   let frameEl = null, skullEl = null, lastDraw = 0;
   const FRAME_MS = 1000 / 30; // the GPU view is capped at 30 fps
   const cursor = { x: 0, y: 0, w: 0, h: 0, on: false, blink: false };
@@ -736,6 +861,7 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
     // the loading skull: its little 2D canvas becomes a texture while it flashes
     const sa = skullEl && fx.skull ? parseFloat(skullEl.style.opacity) || 0 : 0;
     U[36] = 0;
+    U[37] = BLOOM.strength; U[38] = BLOOM.chromaBleed; U[39] = BLOOM.halation; U[40] = BLOOM.grille;
     if (sa > 0 && skullEl.width > 1) {
       const sr = skullEl.getBoundingClientRect();
       try { backend.skull(skullEl); U[32] = sr.left; U[33] = sr.top; U[34] = sr.width; U[35] = sr.height; U[36] = sa; } catch (e) {}
@@ -822,6 +948,6 @@ fn fmod(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }
       setTimeout(roll, 60);
     },
     canvas: () => canvas,
-    shaders: { WGSL, GLSL_FS, GLSL_VS } // for tests
+    shaders: { WGSL, GLSL_FS, GLSL_VS, BLOOM_WGSL, BLOOM_GLSL } // for tests
   };
 })();
